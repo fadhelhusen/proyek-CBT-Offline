@@ -75,9 +75,10 @@ export function AuthProvider({
 
     // ---------- HP (Expo Go / aplikasi native) ----------
     if (!isWeb) {
-      // Expo Go hanya bisa dibuka lewat exp://IP:8081/--/..., bukan lewat
-      // scheme proyek (cbt://). Alamat Metro dibaca dari beberapa sumber
-      // karena nama propertinya berbeda antar versi Expo.
+      // Dua kasus berbeda di HP:
+      //  - Expo Go ("storeClient"): hanya bisa dibuka lewat exp://IP:8081/--/...
+      //  - Development build / APK: memakai scheme proyek, yaitu cbt://auth/callback
+      // Jadi exp:// HANYA dipakai di Expo Go.
       const c = Constants as any;
       const hostUri: string | undefined =
         c.expoConfig?.hostUri ??
@@ -85,6 +86,7 @@ export function AuthProvider({
         c.manifest2?.extra?.expoGo?.debuggerHost ??
         c.manifest?.debuggerHost;
       const experienceUrl: string | undefined = c.experienceUrl;
+      const dalamExpoGo = c.executionEnvironment === 'storeClient';
 
       debugLog(
         'EXPO: env=' + c.executionEnvironment +
@@ -93,10 +95,12 @@ export function AuthProvider({
       );
 
       let basisExp: string | null = null;
-      if (typeof experienceUrl === 'string' && experienceUrl.startsWith('exp://')) {
-        basisExp = experienceUrl.replace(/\/+$/, '').split('/--')[0];
-      } else if (c.executionEnvironment === 'storeClient' && hostUri) {
-        basisExp = `exp://${hostUri.split('/')[0]}`;
+      if (dalamExpoGo) {
+        if (typeof experienceUrl === 'string' && experienceUrl.startsWith('exp://')) {
+          basisExp = experienceUrl.replace(/\/+$/, '').split('/--')[0];
+        } else if (hostUri) {
+          basisExp = `exp://${hostUri.split('/')[0]}`;
+        }
       }
 
       const redirectTo = basisExp

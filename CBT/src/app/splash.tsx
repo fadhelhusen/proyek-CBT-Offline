@@ -13,6 +13,7 @@ import { router } from 'expo-router';
 import { useAuth } from '@/context/auth-context';
 import { ROLE_HOME } from '@/constants/roles';
 import { debugLog } from '@/lib/debug';
+import { currentUrl } from '@/lib/platform';
 
 export default function SplashScreenPage() {
   const progress = useRef(new Animated.Value(0)).current;
@@ -35,9 +36,7 @@ export default function SplashScreenPage() {
 
   // [DEBUG-SEMENTARA] hapus setelah masalah ketemu
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      debugLog('SPLASH tampil di ' + window.location.href);
-    }
+    debugLog('SPLASH tampil di ' + currentUrl());
   }, []);
 
   // Setelah pemulihan sesi selesai: jika sudah login arahkan ke

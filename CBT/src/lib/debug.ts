@@ -1,9 +1,19 @@
 // [DEBUG-SEMENTARA] Jejak langkah login yang tahan terhadap reload/redirect.
 // Disimpan di localStorage dan ditampilkan di halaman login.
+import { isWeb } from '@/lib/platform';
+
 const KEY = 'cbt_debug_trace';
 
+// Di HP tidak ada localStorage: simpan di memori selama aplikasi hidup.
+const memori: string[] = [];
+
 export function debugLog(msg: string): void {
-  if (typeof window === 'undefined') return;
+  if (!isWeb) {
+    memori.push(`${new Date().toLocaleTimeString('id-ID')}  ${msg}`);
+    if (memori.length > 40) memori.shift();
+    console.log('[DEBUG]', msg);
+    return;
+  }
 
   try {
     const waktu = new Date().toLocaleTimeString('id-ID');
@@ -21,7 +31,7 @@ export function debugLog(msg: string): void {
 }
 
 export function readDebug(): string[] {
-  if (typeof window === 'undefined') return [];
+  if (!isWeb) return [...memori];
 
   try {
     return JSON.parse(window.localStorage.getItem(KEY) || '[]');
@@ -31,7 +41,10 @@ export function readDebug(): string[] {
 }
 
 export function clearDebug(): void {
-  if (typeof window === 'undefined') return;
+  if (!isWeb) {
+    memori.length = 0;
+    return;
+  }
 
   try {
     window.localStorage.removeItem(KEY);

@@ -17,7 +17,8 @@ import { Card } from '@/components/card';
 import { InputField } from '@/components/InputField';
 import { GradientButton } from '@/components/GradientButton';
 import { useAuth } from '@/context/auth-context';
-import { clearDebug, debugLog, readDebug } from '@/lib/debug';
+import { ROLE_HOME } from '@/constants/roles';
+import { debugLog } from '@/lib/debug';
 
 export default function LoginScreen() {
   const [nisn, setNisn] = useState('');
@@ -30,15 +31,12 @@ export default function LoginScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState('');
 
-  const { loginWithGoogle } = useAuth();
+  const { loginWithGoogle, user } = useAuth();
 
-  // [DEBUG-SEMENTARA] tampilkan jejak langkah login
-  const [trace, setTrace] = useState<string[]>([]);
-
+  // Login Google selesai di tab lain: lanjut ke dashboard.
   useEffect(() => {
-    debugLog('LOGIN tampil di ' + window.location.href);
-    setTrace(readDebug());
-  }, []);
+    if (user && user.role !== 'siswa') router.replace(ROLE_HOME[user.role]);
+  }, [user]);
 
   // Login siswa menggunakan NISN/username dan password.
   function handleLogin() {
@@ -71,6 +69,8 @@ export default function LoginScreen() {
 
     try {
       await loginWithGoogle();
+      // Tab baru terbuka: tunggu sesi, spinner dilepas setelah beberapa detik.
+      setTimeout(() => setGoogleLoading(false), 4000);
     } catch (error) {
       console.error('GOOGLE LOGIN ERROR:', error);
 
@@ -200,32 +200,6 @@ export default function LoginScreen() {
               Belum punya akun? Hubungi sekolah
             </Text>
           </Pressable>
-
-          {/* [DEBUG-SEMENTARA] hapus blok ini setelah masalah ketemu */}
-          <View style={styles.debugBox}>
-            <Text style={styles.debugTitle}>
-              LOG DIAGNOSTIK (sementara)
-            </Text>
-
-            {trace.length === 0 ? (
-              <Text style={styles.debugLine}>(kosong)</Text>
-            ) : (
-              trace.map((line, i) => (
-                <Text key={i} selectable style={styles.debugLine}>
-                  {line}
-                </Text>
-              ))
-            )}
-
-            <Pressable
-              onPress={() => {
-                clearDebug();
-                setTrace([]);
-              }}
-            >
-              <Text style={styles.debugClear}>Hapus log</Text>
-            </Pressable>
-          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -393,31 +367,5 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     fontSize: 12,
     color: '#64748B',
-  },
-
-  debugBox: {
-    marginTop: 24,
-    padding: 12,
-    borderRadius: 8,
-    backgroundColor: '#0F172A',
-  },
-
-  debugTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#FACC15',
-    marginBottom: 6,
-  },
-
-  debugLine: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: '#E2E8F0',
-  },
-
-  debugClear: {
-    marginTop: 8,
-    fontSize: 11,
-    color: '#93C5FD',
   },
 });

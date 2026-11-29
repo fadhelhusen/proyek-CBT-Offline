@@ -1,3 +1,5 @@
+import { isWeb } from '@/lib/platform';
+
 // Membaca URL tepat SEKALI saat bundle dimuat, sebelum expo-router sempat
 // mengubahnya. Dipakai untuk menangkap hasil login Google (?code= atau ?error=)
 // walaupun router tidak mendarat di layar /auth/callback.
@@ -16,7 +18,7 @@ function baca(): OAuthBoot {
     started: false,
   };
 
-  if (typeof window === 'undefined') return kosong;
+  if (!isWeb) return kosong;
 
   try {
     const url = new URL(window.location.href);

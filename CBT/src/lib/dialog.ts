@@ -5,7 +5,8 @@ import { Alert, Platform } from 'react-native';
 export function konfirmasiHapus(
   judul: string,
   pesan: string,
-  onYa: () => void | Promise<void>
+  onYa: () => void | Promise<void>,
+  labelYa = 'Hapus'
 ) {
   if (Platform.OS === 'web') {
     if (typeof window !== 'undefined' && window.confirm(`${judul}\n\n${pesan}`)) {
@@ -16,7 +17,7 @@ export function konfirmasiHapus(
 
   Alert.alert(judul, pesan, [
     { text: 'Batal', style: 'cancel' },
-    { text: 'Hapus', style: 'destructive', onPress: () => void onYa() },
+    { text: labelYa, style: 'destructive', onPress: () => void onYa() },
   ]);
 }
 

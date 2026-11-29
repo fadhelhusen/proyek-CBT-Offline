@@ -13,7 +13,14 @@ import {
 import { supabase } from '@/lib/supabase';
 import { debugLog } from '@/lib/debug';
 import { oauthBoot } from '@/lib/oauth-return';
+import { isWeb } from '@/lib/platform';
+import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import type { SessionUser } from '@/data/types';
+
+// Menutup sesi browser bila aplikasi dibuka kembali dari hasil login (web).
+WebBrowser.maybeCompleteAuthSession();
 
 type OAuthStatus = 'idle' | 'loading' | 'success' | 'error';
 
@@ -61,15 +68,87 @@ export function AuthProvider({
     return found;
   };
 
-  // Memulai login Google.
+  // Memulai login Google (web: pindah halaman, HP: browser dalam aplikasi).
   const loginWithGoogle = async (): Promise<void> => {
-    if (typeof window === 'undefined') {
-      throw new Error('Login Google hanya tersedia melalui browser.');
-    }
-
     setOAuthStatus('loading');
     setOAuthError(null);
 
+    // ---------- HP (Expo Go / aplikasi native) ----------
+    if (!isWeb) {
+      // Expo Go hanya bisa dibuka lewat exp://IP:8081/--/..., bukan lewat
+      // scheme proyek (cbt://). Alamat Metro dibaca dari beberapa sumber
+      // karena nama propertinya berbeda antar versi Expo.
+      const c = Constants as any;
+      const hostUri: string | undefined =
+        c.expoConfig?.hostUri ??
+        c.expoGoConfig?.debuggerHost ??
+        c.manifest2?.extra?.expoGo?.debuggerHost ??
+        c.manifest?.debuggerHost;
+      const experienceUrl: string | undefined = c.experienceUrl;
+
+      debugLog(
+        'EXPO: env=' + c.executionEnvironment +
+          ' hostUri=' + hostUri +
+          ' experienceUrl=' + experienceUrl
+      );
+
+      let basisExp: string | null = null;
+      if (typeof experienceUrl === 'string' && experienceUrl.startsWith('exp://')) {
+        basisExp = experienceUrl.replace(/\/+$/, '').split('/--')[0];
+      } else if (c.executionEnvironment === 'storeClient' && hostUri) {
+        basisExp = `exp://${hostUri.split('/')[0]}`;
+      }
+
+      const redirectTo = basisExp
+        ? `${basisExp}/--/auth/callback`
+        : Linking.createURL('auth/callback');
+      debugLog('GOOGLE(native): redirectTo=' + redirectTo);
+
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+
+      if (error || !data.url) {
+        const pesan = error?.message ?? 'URL login Google tidak berhasil dibuat.';
+        setOAuthStatus('error');
+        setOAuthError(pesan);
+        throw new Error(pesan);
+      }
+
+      debugLog('GOOGLE(native): membuka browser');
+      const hasil = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      debugLog(
+        'GOOGLE(native): hasil=' +
+          hasil.type +
+          ('url' in hasil && hasil.url ? ' url=' + hasil.url.slice(0, 120) : '')
+      );
+
+      if (hasil.type !== 'success') {
+        // pengguna menutup jendela Google
+        setOAuthStatus('idle');
+        return;
+      }
+
+      const { queryParams } = Linking.parse(hasil.url);
+      const galat = (queryParams?.error_description ?? queryParams?.error) as
+        | string
+        | undefined;
+      const code = queryParams?.code as string | undefined;
+
+      if (galat || !code) {
+        const pesan = galat ?? 'Authorization code tidak ditemukan.';
+        setOAuthStatus('error');
+        setOAuthError(pesan);
+        throw new Error(pesan);
+      }
+
+      // completeOAuthLogin mengisi user; layar login lalu pindah sendiri.
+      await completeOAuthLogin(code);
+      return;
+    }
+
+    // ---------- Web ----------
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -95,6 +174,18 @@ export function AuthProvider({
         window.location.origin +
         '/auth/callback'
     );
+
+    // Simulator/browser ber-user-agent HP: buka di tab baru (lihat catatan
+    // sebelumnya); sesi terbaca di tab ini lewat onAuthStateChange.
+    const mobileUA = /iPhone|iPad|Android/i.test(navigator.userAgent);
+
+    if (mobileUA) {
+      const tab = window.open(data.url, '_blank');
+      if (tab) {
+        debugLog('GOOGLE: dibuka di tab baru (user-agent mobile)');
+        return;
+      }
+    }
 
     window.location.assign(data.url);
   };
@@ -156,12 +247,16 @@ export function AuthProvider({
     }
   };
 
-  // Logout dari Supabase.
+  // Logout. Siswa tidak punya sesi Supabase, guru/admin punya.
+  // Data sesi di aplikasi selalu dibersihkan, walau signOut gagal.
   const logout = async (): Promise<void> => {
-    const { error } = await supabase.auth.signOut();
-
-    if (error) {
-      throw new Error(error.message);
+    try {
+      await supabase.auth.signOut();
+    } catch (error) {
+      debugLog(
+        'LOGOUT: signOut gagal, tetap keluar. ' +
+          (error instanceof Error ? error.message : String(error))
+      );
     }
 
     setUser(null);
@@ -210,6 +305,32 @@ export function AuthProvider({
     return () => {
       active = false;
     };
+  }, []);
+
+  // Login Google yang diselesaikan di tab lain: ambil profil dan masuk.
+  useEffect(() => {
+    if (oauthBoot.isCallback) return;
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event !== 'SIGNED_IN' || !session) return;
+
+      // jangan blokir callback internal supabase
+      setTimeout(async () => {
+        try {
+          const profile = await getOAuthProfile();
+          if (profile && ['admin', 'guru'].includes(profile.role)) {
+            setUser((current) => current ?? profile);
+          }
+        } catch (error) {
+          debugLog(
+            'SIGNED_IN ERROR: ' +
+              (error instanceof Error ? error.message : String(error))
+          );
+        }
+      }, 0);
+    });
+
+    return () => sub.subscription.unsubscribe();
   }, []);
 
   // Proses hasil login Google (?code= atau ?error=) langsung di sini,

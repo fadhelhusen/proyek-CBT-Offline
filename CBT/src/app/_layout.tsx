@@ -5,11 +5,10 @@ import type { Href } from 'expo-router';
 import { BottomNav, NAV_ITEMS } from '@/components/bottom-nav';
 import { AuthProvider } from '@/context/auth-context';
 import { debugLog } from '@/lib/debug';
+import { currentUrl } from '@/lib/platform';
 
 // [DEBUG-SEMENTARA] catat URL setiap kali aplikasi dimuat ulang
-if (typeof window !== 'undefined') {
-  debugLog('BOOT ' + window.location.href);
-}
+debugLog('BOOT ' + currentUrl());
 
 // [DEBUG-SEMENTARA] catat setiap perpindahan halaman
 function RouteLogger() {

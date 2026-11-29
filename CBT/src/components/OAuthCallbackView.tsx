@@ -14,6 +14,7 @@ import { useAuth } from '@/context/auth-context';
 import { ROLE_HOME } from '@/constants/roles';
 import { debugLog } from '@/lib/debug';
 import { oauthBoot } from '@/lib/oauth-return';
+import { currentUrl, isWeb } from '@/lib/platform';
 
 // Tampilan hasil login Google. Prosesnya sendiri dijalankan oleh
 // AuthProvider, jadi tampilan ini aman dipakai di /auth/callback maupun di /.
@@ -22,14 +23,19 @@ export function OAuthCallbackView() {
   const { user, oauthStatus, oauthError } = useAuth();
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      debugLog('VIEW callback tampil di ' + window.location.href);
-    }
+    debugLog('VIEW callback tampil di ' + currentUrl());
   }, []);
 
   // Login Google berhasil: masuk ke dashboard sesuai peran.
   useEffect(() => {
     if (!user || oauthStatus !== 'success') return;
+
+    // Tab ini dibuka dari tab login (mode mobile): tutup, tab asal yang lanjut.
+    if (isWeb && window.opener) {
+      debugLog('VIEW menutup tab callback');
+      setTimeout(() => window.close(), 800);
+      return;
+    }
 
     debugLog('VIEW pindah ke ' + ROLE_HOME[user.role]);
     router.replace(ROLE_HOME[user.role]);

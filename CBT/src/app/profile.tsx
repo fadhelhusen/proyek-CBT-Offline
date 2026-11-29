@@ -6,9 +6,13 @@ import {
   StyleSheet,
   SafeAreaView,
   TouchableOpacity,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import type { Href } from 'expo-router';
+
+import { useAuth } from '@/context/auth-context';
+import { konfirmasiHapus, tampilkanGalat } from '@/lib/dialog';
 
 const COLORS = {
   blue: '#0F6BFF',
@@ -19,13 +23,6 @@ const COLORS = {
   white: '#FFFFFF',
   background: '#F3F7FF',
   track: '#DCE6F5',
-};
-
-const STUDENT = {
-  name: 'Irfan Mubarok',
-  nisn: '20260015',
-  className: 'XII IPA 1',
-  initials: 'IM',
 };
 
 const MENU = [
@@ -43,25 +40,41 @@ const MENU = [
   },
 ];
 
+function inisial(nama: string): string {
+  const huruf = nama
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((kata) => kata[0]?.toUpperCase() ?? '')
+    .join('');
+
+  return huruf || '?';
+}
+
 export default function ProfilScreen() {
+  const { user, logout } = useAuth();
+
+  const STUDENT = {
+    name: user?.nama ?? '-',
+    nisn: user?.username ?? '-',
+    className: user?.kelas ?? '-',
+    initials: inisial(user?.nama ?? ''),
+  };
+
   const handleMenu = (title: string) => {
-    Alert.alert(title, `Menu ${title} dipilih.`);
+    tampilkanGalat(title, `Menu ${title} dipilih.`);
   };
 
   const handleLogout = () => {
-    Alert.alert(
+    konfirmasiHapus(
       'Logout',
       'Apakah kamu yakin ingin keluar?',
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Keluar',
-          style: 'destructive',
-          onPress: () => {
-            // Hubungkan ke fungsi logout aplikasi kamu.
-          },
-        },
-      ],
+      async () => {
+        await logout();
+        router.replace('/login' as Href);
+      },
+      'Keluar'
     );
   };
 

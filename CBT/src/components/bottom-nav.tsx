@@ -1,11 +1,4 @@
-// bottom-nav.tsx — Navbar bawah (pil aktif bisa digeser / diseret)
-// Dependensi: react-native-svg  (npx expo install react-native-svg)
-//
-// Cara pakai:
-//  - Manual (state sendiri):  <BottomNav active={tab} onChange={setTab} />
-//  - Expo Router: lihat _layout.tsx (navbar dipasang sekali lewat <Tabs tabBar=...>).
-//    Nama route harus sama dengan field `route` di NAV_ITEMS di bawah.
-
+// bottom-nav.tsx — Navigasi bawah siswa EduCBT (4 menu: Home, Ujian, Tugas, Profil — TANPA tab Nilai sesuai ADR-04 & FR-STU-002)
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -21,22 +14,13 @@ import {
   ViewStyle,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { Fonts } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 
-/* ----------------------------- Warna ----------------------------- */
-const C = {
-  active: '#2276ED',
-  inactive: '#94A3B8',
-  pill: '#EAF2FF',
-  bar: 'rgba(255,255,255,0.92)',
-  border: 'rgba(255,255,255,0.95)',
-};
-
-/* ----------------------------- Ikon ------------------------------ */
-// Path dari SVG asli; viewBox menyesuaikan posisi aslinya di desain.
 type IconProps = { color: string };
 
 const Icon = ({ viewBox, children }: { viewBox: string; children: ReactNode }) => (
-  <Svg width={24} height={24} viewBox={viewBox} fill="none">
+  <Svg width={22} height={22} viewBox={viewBox} fill="none">
     {children}
   </Svg>
 );
@@ -85,18 +69,6 @@ const TaskIcon = ({ color }: IconProps) => (
   </Icon>
 );
 
-const ChartIcon = ({ color }: IconProps) => (
-  <Icon viewBox="245 776.7 24 24">
-    <Path
-      d="M250.583 794.917V787.583M257 794.917V782.083M263.417 794.917V784.833"
-      stroke={color}
-      strokeWidth={2.3}
-      strokeLinecap="round"
-    />
-    <Path d="M249.667 795.375H264.333" stroke={color} strokeWidth={2} strokeLinecap="round" />
-  </Icon>
-);
-
 const ProfileIcon = ({ color }: IconProps) => (
   <Icon viewBox="312 776.7 24 24">
     <Path
@@ -113,40 +85,42 @@ const ProfileIcon = ({ color }: IconProps) => (
   </Icon>
 );
 
-/* ------------------------------ Data ----------------------------- */
-export type NavKey = 'home' | 'ujian' | 'tugas' | 'nilai' | 'profil';
+export type NavKey = 'home' | 'ujian' | 'tugas' | 'profil';
 
 type NavItem = {
   key: NavKey;
   label: string;
-  /** nama route di Expo Router / React Navigation */
   route: string;
   Icon: (p: IconProps) => React.JSX.Element;
 };
 
-// Ubah label / route di sini sesuai struktur project Anda.
 export const NAV_ITEMS: NavItem[] = [
   { key: 'home', label: 'Home', route: 'index', Icon: HomeIcon },
-  { key: 'ujian', label: 'Ujian', route: 'ujian-list', Icon: ExamIcon },
-  { key: 'tugas', label: 'Tugas', route: 'tugas', Icon: TaskIcon },
-  { key: 'nilai', label: 'Nilai', route: 'nilai', Icon: ChartIcon },
-  { key: 'profil', label: 'Profil', route: 'profil', Icon: ProfileIcon },
+  { key: 'ujian', label: 'Ujian', route: 'exams', Icon: ExamIcon },
+  { key: 'tugas', label: 'Tugas', route: 'tasks', Icon: TaskIcon },
+  { key: 'profil', label: 'Profil', route: 'profile', Icon: ProfileIcon },
 ];
 
-/* --------------------------- Komponen ---------------------------- */
-const PILL_W = 54;
-const PILL_H = 46;
+const PILL_W = 68;
+const PILL_H = 48;
 const COUNT = NAV_ITEMS.length;
 
 type BottomNavProps = {
   active: NavKey;
   onChange: (key: NavKey) => void;
-  /** jarak dari bawah layar (tambahkan inset safe area kalau perlu) */
+  badgeCount?: number;
   bottomOffset?: number;
   style?: StyleProp<ViewStyle>;
 };
 
-export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavProps) {
+export function BottomNav({
+  active,
+  onChange,
+  badgeCount = 0,
+  bottomOffset,
+  style,
+}: BottomNavProps) {
+  const theme = useTheme();
   const activeIndex = Math.max(
     0,
     NAV_ITEMS.findIndex((i) => i.key === active),
@@ -154,8 +128,8 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
 
   const [slotW, setSlotW] = useState(0);
   const x = useRef(new Animated.Value(0)).current;
+  const pillScale = useRef(new Animated.Value(1)).current;
 
-  // ref agar PanResponder (dibuat sekali) selalu memakai nilai terbaru
   const slotRef = useRef(0);
   const activeRef = useRef(activeIndex);
   const onChangeRef = useRef(onChange);
@@ -171,14 +145,29 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
 
   const animateTo = useCallback(
     (index: number) => {
-      Animated.spring(x, {
-        toValue: offsetOf(index),
-        useNativeDriver: true,
-        speed: 18,
-        bounciness: 7,
-      }).start();
+      Animated.parallel([
+        Animated.spring(x, {
+          toValue: offsetOf(index),
+          useNativeDriver: true,
+          speed: 18,
+          bounciness: 6,
+        }),
+        Animated.sequence([
+          Animated.timing(pillScale, {
+            toValue: 1.08,
+            duration: 110,
+            useNativeDriver: true,
+          }),
+          Animated.spring(pillScale, {
+            toValue: 1,
+            useNativeDriver: true,
+            speed: 20,
+            bounciness: 5,
+          }),
+        ]),
+      ]).start();
     },
-    [offsetOf, x],
+    [offsetOf, x, pillScale],
   );
 
   const onLayout = (e: LayoutChangeEvent) => {
@@ -189,7 +178,6 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
     placed.current = true;
   };
 
-  // Halaman/tab berubah -> pil ikut bergeser
   useEffect(() => {
     if (placed.current && slotW > 0) animateTo(activeIndex);
   }, [activeIndex, slotW, animateTo]);
@@ -197,7 +185,6 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
   const pan = useMemo(
     () =>
       PanResponder.create({
-        // Tap tetap diteruskan ke tombol tab; hanya gerakan horizontal yang diambil alih
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, g) =>
           Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
@@ -226,7 +213,12 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
     <View
       style={[
         styles.bar,
-        { bottom: bottomOffset ?? (Platform.OS === 'ios' ? 28 : 24) },
+        {
+          bottom: bottomOffset ?? (Platform.OS === 'ios' ? 24 : 18),
+          backgroundColor: theme.surfaceGlass,
+          borderColor: theme.surfaceGlassBorder,
+          shadowColor: theme.shadow,
+        },
         style,
       ]}
       {...pan.panHandlers}
@@ -235,12 +227,19 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
         {slotW > 0 && (
           <Animated.View
             pointerEvents="none"
-            style={[styles.pill, { transform: [{ translateX: x }] }]}
+            style={[
+              styles.pill,
+              {
+                backgroundColor: theme.primarySoft,
+                transform: [{ translateX: x }, { scale: pillScale }],
+              },
+            ]}
           />
         )}
 
         {NAV_ITEMS.map((item, i) => {
           const isActive = i === activeIndex;
+          const showBadge = item.key === 'tugas' && badgeCount > 0;
           return (
             <Pressable
               key={item.key}
@@ -250,8 +249,27 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
               accessibilityLabel={item.label}
               accessibilityState={{ selected: isActive }}
             >
-              <item.Icon color={isActive ? C.active : C.inactive} />
-              {isActive && <Text style={styles.label}>{item.label}</Text>}
+              <View style={styles.iconWrap}>
+                <item.Icon color={isActive ? theme.primary : theme.tabInactive} />
+                {showBadge && (
+                  <View style={[styles.badgeDot, { backgroundColor: theme.warning }]}>
+                    <Text style={styles.badgeDotText}>
+                      {badgeCount > 9 ? '9+' : badgeCount}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              <Text
+                style={[
+                  styles.label,
+                  {
+                    color: isActive ? theme.primary : theme.tabInactive,
+                    fontWeight: isActive ? '700' : '500',
+                  },
+                ]}
+              >
+                {item.label}
+              </Text>
             </Pressable>
           );
         })}
@@ -262,33 +280,28 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
 
 export default BottomNav;
 
-/* ----------------------------- Style ----------------------------- */
 const styles = StyleSheet.create({
   bar: {
     position: 'absolute',
-    left: 22,
-    right: 22,
-    height: 52,
-    borderRadius: 22,
+    left: 20,
+    right: 20,
+    height: 60,
+    borderRadius: 24,
     paddingHorizontal: 8,
-    backgroundColor: C.bar,
     borderWidth: 1,
-    borderColor: C.border,
-    shadowColor: '#0D1F47',
-    shadowOffset: { width: 0, height: -1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 1,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    elevation: 8,
   },
   row: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   pill: {
     position: 'absolute',
     left: 0,
-    top: 2,
+    top: 5,
     width: PILL_W,
     height: PILL_H,
     borderRadius: 18,
-    backgroundColor: C.pill,
   },
   slot: {
     flex: 1,
@@ -296,5 +309,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { fontSize: 11, fontWeight: '700', color: C.active, marginTop: 1 },
+  iconWrap: {
+    position: 'relative',
+  },
+  badgeDot: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeDotText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  label: {
+    fontFamily: Fonts.semibold,
+    fontSize: 11,
+    marginTop: 2,
+  },
 });

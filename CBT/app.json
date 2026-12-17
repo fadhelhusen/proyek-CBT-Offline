@@ -6,9 +6,12 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "cbt",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "NSCameraUsageDescription": "CBT memerlukan akses kamera untuk memindai QR Code token soal, verifikasi wajah pengawas lokal, dan foto profil."
+      }
     },
     "android": {
       "package": "com.advan.cbt",
@@ -18,6 +21,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_NETWORK_STATE"
+      ],
+      "allowBackup": false,
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -34,7 +42,28 @@
           "imageWidth": 76
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-status-bar",
+      "expo-sqlite",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "CBT memerlukan izin kamera untuk memindai QR Code token soal dan verifikasi wajah pengawas secara lokal."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CBT memerlukan izin galeri untuk memilih foto profil.",
+          "cameraPermission": "CBT memerlukan izin kamera untuk mengambil foto profil."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

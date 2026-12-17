@@ -98,7 +98,6 @@ export default function DashboardAdmin() {
     }, [isAdmin]),
   );
 
-  const soon = (name: string) => () => console.log(`${name} dipilih`);
   const keKelola = () => router.push('/kelola-akun' as Href);
   const keTambah = () => router.push({ pathname: '/kelola-akun', params: { tambah: '1' } } as unknown as Href);
 
@@ -111,14 +110,24 @@ export default function DashboardAdmin() {
             <View style={styles.heroBadge}>
               <AppText variant="semibold" size={11} color="#FFFFFF">ADMIN</AppText>
             </View>
-            <Pressable
-              onPress={() => { logout(); router.replace('/login' as Href); }}
-              style={styles.logout}
-              accessibilityRole="button"
-            >
-              <Ionicons name="log-out-outline" size={16} color="#FFFFFF" />
-              <AppText variant="semibold" size={12} color="#FFFFFF" style={{ marginLeft: 4 }}>Keluar</AppText>
-            </Pressable>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={() => router.push('/profile' as Href)}
+                style={styles.logout}
+                accessibilityRole="button"
+              >
+                <Ionicons name="person-outline" size={15} color="#FFFFFF" />
+                <AppText variant="semibold" size={12} color="#FFFFFF" style={{ marginLeft: 4 }}>Profil</AppText>
+              </Pressable>
+              <Pressable
+                onPress={() => { logout(); router.replace('/login' as Href); }}
+                style={styles.logout}
+                accessibilityRole="button"
+              >
+                <Ionicons name="log-out-outline" size={16} color="#FFFFFF" />
+                <AppText variant="semibold" size={12} color="#FFFFFF" style={{ marginLeft: 4 }}>Keluar</AppText>
+              </Pressable>
+            </View>
           </View>
           <AppText variant="regular" size={13} color="#DCE9FF" style={{ marginTop: 16 }}>Selamat datang,</AppText>
           <AppText variant="bold" size={22} color="#FFFFFF" style={{ marginTop: 2 }}>{user?.nama ?? 'Admin'}</AppText>
@@ -140,10 +149,14 @@ export default function DashboardAdmin() {
         <View style={styles.grid}>
           <ActionTile icon="people" label="Kelola akun" onPress={keKelola} highlight />
           <ActionTile icon="person-add" label="Tambah akun" onPress={keTambah} highlight />
+          <ActionTile icon="key-outline" label="Token sesi kunci" onPress={() => router.push('/token-kunci' as Href)} highlight />
+          <ActionTile icon="qr-code-outline" label="Token & QR soal" onPress={() => router.push('/kelola-ujian-guru' as Href)} />
           <ActionTile icon="library-outline" label="Kelas & mapel" onPress={() => router.push('/kelas-mapel' as Href)} />
           <ActionTile icon="document-text-outline" label="Kelola ujian" onPress={() => router.push('/kelola-ujian' as Href)} />
+          <ActionTile icon="school-outline" label="Rekap nilai" onPress={() => router.push('/rekap-nilai' as Href)} />
           <ActionTile icon="sync-outline" label="Sinkronisasi" onPress={() => router.push('/sinkronisasi' as Href)} />
           <ActionTile icon="bar-chart-outline" label="Laporan" onPress={() => router.push('/laporan' as Href)} />
+          <ActionTile icon="person-circle-outline" label="Profil & sandi" onPress={() => router.push('/profile' as Href)} />
         </View>
 
         {/* akun */}

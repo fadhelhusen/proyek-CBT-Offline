@@ -1,11 +1,4 @@
-// bottom-nav.tsx — Navbar bawah (pil aktif bisa digeser / diseret)
-// Dependensi: react-native-svg  (npx expo install react-native-svg)
-//
-// Cara pakai:
-//  - Manual (state sendiri):  <BottomNav active={tab} onChange={setTab} />
-//  - Expo Router: lihat _layout.tsx (navbar dipasang sekali lewat <Tabs tabBar=...>).
-//    Nama route harus sama dengan field `route` di NAV_ITEMS di bawah.
-
+// bottom-nav.tsx — Navbar bawah 4 menu (Home, Ujian, Tugas, Profil) dengan pil aktif yang bisa digeser
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -23,18 +16,14 @@ import {
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-/* ----------------------------- Warna ----------------------------- */
 const C = {
   active: '#2276ED',
   inactive: '#94A3B8',
   pill: '#EAF2FF',
-  // Android: bayangan (elevation) tembus ke warna transparan -> tampak abu-abu, jadi dibuat solid
-  bar: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.92)',
-  border: 'rgba(255,255,255,0.95)',
+  bar: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.95)',
+  border: 'rgba(226,232,240,0.9)',
 };
 
-/* ----------------------------- Ikon ------------------------------ */
-// Path dari SVG asli; viewBox menyesuaikan posisi aslinya di desain.
 type IconProps = { color: string };
 
 const Icon = ({ viewBox, children }: { viewBox: string; children: ReactNode }) => (
@@ -87,18 +76,6 @@ const TaskIcon = ({ color }: IconProps) => (
   </Icon>
 );
 
-const ChartIcon = ({ color }: IconProps) => (
-  <Icon viewBox="245 776.7 24 24">
-    <Path
-      d="M250.583 794.917V787.583M257 794.917V782.083M263.417 794.917V784.833"
-      stroke={color}
-      strokeWidth={2.3}
-      strokeLinecap="round"
-    />
-    <Path d="M249.667 795.375H264.333" stroke={color} strokeWidth={2} strokeLinecap="round" />
-  </Icon>
-);
-
 const ProfileIcon = ({ color }: IconProps) => (
   <Icon viewBox="312 776.7 24 24">
     <Path
@@ -115,35 +92,29 @@ const ProfileIcon = ({ color }: IconProps) => (
   </Icon>
 );
 
-/* ------------------------------ Data ----------------------------- */
-export type NavKey = 'home' | 'ujian' | 'tugas' | 'statistik' | 'profile';
+export type NavKey = 'home' | 'ujian' | 'tugas' | 'profile';
 
 type NavItem = {
   key: NavKey;
   label: string;
-  /** nama route di Expo Router / React Navigation */
   route: string;
   Icon: (p: IconProps) => React.JSX.Element;
 };
 
-// Ubah label / route di sini sesuai struktur project Anda.
 export const NAV_ITEMS: NavItem[] = [
   { key: 'home', label: 'Home', route: 'home-dashboard', Icon: HomeIcon },
   { key: 'ujian', label: 'Ujian', route: 'ujian-list', Icon: ExamIcon },
   { key: 'tugas', label: 'Tugas', route: 'tugas', Icon: TaskIcon },
-  { key: 'statistik', label: 'Statistik', route: 'statistik', Icon: ChartIcon },
-  { key: 'profile', label: 'Profile', route: 'profile', Icon: ProfileIcon },
+  { key: 'profile', label: 'Profil', route: 'profile', Icon: ProfileIcon },
 ];
 
-/* --------------------------- Komponen ---------------------------- */
-const PILL_W = 54;
+const PILL_W = 68;
 const PILL_H = 46;
 const COUNT = NAV_ITEMS.length;
 
 type BottomNavProps = {
   active: NavKey;
   onChange: (key: NavKey) => void;
-  /** jarak dari bawah layar (tambahkan inset safe area kalau perlu) */
   bottomOffset?: number;
   style?: StyleProp<ViewStyle>;
 };
@@ -154,14 +125,12 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
     NAV_ITEMS.findIndex((i) => i.key === active),
   );
 
-  // Android: naik di atas tombol / bar gesture sistem
   const insets = useSafeAreaInsets();
-  const bottom = bottomOffset ?? (Platform.OS === 'ios' ? 28 : insets.bottom + 16);
+  const bottom = bottomOffset ?? (Platform.OS === 'ios' ? 24 : insets.bottom + 14);
 
   const [slotW, setSlotW] = useState(0);
   const x = useRef(new Animated.Value(0)).current;
 
-  // ref agar PanResponder (dibuat sekali) selalu memakai nilai terbaru
   const slotRef = useRef(0);
   const activeRef = useRef(activeIndex);
   const onChangeRef = useRef(onChange);
@@ -195,7 +164,6 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
     placed.current = true;
   };
 
-  // Halaman/tab berubah -> pil ikut bergeser
   useEffect(() => {
     if (placed.current && slotW > 0) animateTo(activeIndex);
   }, [activeIndex, slotW, animateTo]);
@@ -203,7 +171,6 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
   const pan = useMemo(
     () =>
       PanResponder.create({
-        // Tap tetap diteruskan ke tombol tab; hanya gerakan horizontal yang diambil alih
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, g) =>
           Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
@@ -229,14 +196,7 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
   );
 
   return (
-    <View
-      style={[
-        styles.bar,
-        { bottom },
-        style,
-      ]}
-      {...pan.panHandlers}
-    >
+    <View style={[styles.bar, { bottom }, style]} {...pan.panHandlers}>
       <View style={styles.row} onLayout={onLayout}>
         {slotW > 0 && (
           <Animated.View
@@ -257,7 +217,7 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
               accessibilityState={{ selected: isActive }}
             >
               <item.Icon color={isActive ? C.active : C.inactive} />
-              {isActive && <Text style={styles.label}>{item.label}</Text>}
+              <Text style={[styles.label, !isActive && styles.labelInactive]}>{item.label}</Text>
             </Pressable>
           );
         })}
@@ -268,29 +228,28 @@ export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavPr
 
 export default BottomNav;
 
-/* ----------------------------- Style ----------------------------- */
 const styles = StyleSheet.create({
   bar: {
     position: 'absolute',
-    left: 22,
-    right: 22,
-    height: 52,
-    borderRadius: 22,
+    left: 20,
+    right: 20,
+    height: 58,
+    borderRadius: 24,
     paddingHorizontal: 8,
     backgroundColor: C.bar,
     borderWidth: 1,
     borderColor: C.border,
     shadowColor: '#0D1F47',
-    shadowOffset: { width: 0, height: -1 },
+    shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.08,
-    shadowRadius: 1,
+    shadowRadius: 12,
     elevation: 6,
   },
   row: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   pill: {
     position: 'absolute',
     left: 0,
-    top: 2,
+    top: 5,
     width: PILL_W,
     height: PILL_H,
     borderRadius: 18,
@@ -303,4 +262,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   label: { fontSize: 11, fontWeight: '700', color: C.active, marginTop: 1 },
+  labelInactive: { fontWeight: '500', color: C.inactive },
 });

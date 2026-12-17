@@ -1,86 +1,306 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, View, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
-import type { Href } from 'expo-router';
-import { useAuth } from '@/context/auth-context';
-import { ujianMilikGuru } from '@/services/api';
-import type { Ujian, UjianStatus } from '@/data/types';
+import React, { useCallback, useState } from 'react';
 import {
-  COLORS, DashboardHeader, StatCard, StatGrid, QuickAction, SectionTitle, ListRow,
-} from '@/components/DashboardParts';
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { router, useFocusEffect } from 'expo-router';
+import type { Href } from 'expo-router';
 
-const STATUS_LABEL: Record<UjianStatus, string> = {
-  berlangsung: 'Berlangsung', terjadwal: 'Terjadwal', selesai: 'Selesai',
+import { useAuth } from '@/context/auth-context';
+import { examEngineService } from '@/services/examEngineService';
+import { faceAiService } from '@/services/faceAiService';
+import { QrTokenDisplayModal } from '@/components/QrTokenModal';
+import AppCard from '@/components/atoms/AppCard';
+import AppText from '@/components/atoms/AppText';
+import {
+  COLORS,
+  DashboardHeader,
+  ListRow,
+  SectionTitle,
+  StatCard,
+  StatGrid,
+} from '@/components/DashboardParts';
+import type { ExamCatalogItem } from '@/types/cbt-exam';
+
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const STATUS_LABEL: Record<ExamCatalogItem['status'], string> = {
+  berlangsung: 'Berlangsung',
+  terjadwal: 'Terjadwal',
+  selesai: 'Selesai',
 };
-const STATUS_COLOR: Record<UjianStatus, string> = {
-  berlangsung: COLORS.green, terjadwal: COLORS.amber, selesai: COLORS.muted,
+
+const STATUS_COLOR: Record<ExamCatalogItem['status'], string> = {
+  berlangsung: COLORS.green,
+  terjadwal: COLORS.amber,
+  selesai: COLORS.muted,
 };
+
+function GuruActionTile({
+  icon,
+  label,
+  sub,
+  highlight,
+  onPress,
+}: {
+  icon: IconName;
+  label: string;
+  sub?: string;
+  highlight?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={styles.actionWrap} accessibilityRole="button">
+      <AppCard style={styles.actionCard} padding={14} radius={18}>
+        <View style={[styles.actionIcon, highlight && { backgroundColor: COLORS.primary }]}>
+          <Ionicons name={icon} size={20} color={highlight ? '#FFFFFF' : COLORS.primary} />
+        </View>
+        <AppText variant="semibold" size={13} color={COLORS.text} style={{ marginTop: 10 }}>
+          {label}
+        </AppText>
+        {sub ? (
+          <AppText variant="regular" size={11} color={COLORS.muted} style={{ marginTop: 2 }}>
+            {sub}
+          </AppText>
+        ) : null}
+      </AppCard>
+    </Pressable>
+  );
+}
 
 export default function DashboardGuru() {
   const { user, logout } = useAuth();
-  const [daftar, setDaftar] = useState<Ujian[]>([]);
+  const [daftar, setDaftar] = useState<ExamCatalogItem[]>([]);
+  const [bankCount, setBankCount] = useState(0);
+  const [resultCount, setResultCount] = useState(0);
+  const [violationCount, setViolationCount] = useState(0);
+  const [faceVerified, setFaceVerified] = useState(false);
   const [memuat, setMemuat] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
+  const [qrExam, setQrExam] = useState<ExamCatalogItem | null>(null);
+  const [rotating, setRotating] = useState(false);
+
+  const loadData = useCallback(async () => {
     if (!user) return;
-    let batal = false;
-    (async () => {
-      setMemuat(true);
-      const data = await ujianMilikGuru(user.id);
-      if (!batal) { setDaftar(data); setMemuat(false); }
-    })();
-    return () => { batal = true; };
+    try {
+      const [exams, bank, results, violations, faceStat] = await Promise.all([
+        examEngineService.listExamCatalog({ guruId: user.id }),
+        examEngineService.listBankSoal({ guruId: user.id }),
+        examEngineService.listExamResults(),
+        examEngineService.listViolationAudit(),
+        faceAiService.getProctorVerificationStatus(user.id),
+      ]);
+      setDaftar(exams);
+      setBankCount(bank.length);
+      setResultCount(results.length);
+      setViolationCount(violations.length);
+      setFaceVerified(faceStat.verified);
+    } finally {
+      setMemuat(false);
+    }
   }, [user]);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData]),
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadData();
+    setRefreshing(false);
+  };
+
+  const handleRotateQr = async () => {
+    if (!qrExam) return;
+    setRotating(true);
+    try {
+      const res = await examEngineService.setExamAccessToken({ examId: qrExam.id });
+      setQrExam({
+        ...qrExam,
+        accessTokenPlain: res.plainToken,
+        accessTokenHash: res.tokenHash,
+        accessTokenHint: res.tokenHint,
+      });
+      await loadData();
+    } finally {
+      setRotating(false);
+    }
+  };
+
   const aktif = daftar.filter((u) => u.status === 'berlangsung').length;
-  const terjadwal = daftar.filter((u) => u.status === 'terjadwal').length;
-  const soon = (name: string) => () => console.log(`${name} dipilih`);
 
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+      >
         <DashboardHeader
           name={user?.nama ?? 'Guru'}
-          roleLabel="Guru"
-          subtitle={user?.mapel ? `Pengampu ${user.mapel}` : undefined}
-          onLogout={() => { logout(); router.replace('/login' as Href); }}
+          roleLabel="Guru / Pengawas"
+          subtitle={user?.mapel ? `Pengampu ${user.mapel}` : 'Pengawas Ruang Ujian'}
+          onProfile={() => router.push('/profile' as Href)}
+          onLogout={() => {
+            logout();
+            router.replace('/login' as Href);
+          }}
         />
 
+        {/* Banner Status Verifikasi Wajah Pengawas (AI On-Device) */}
+        <Pressable
+          onPress={() => router.push('/verifikasi-wajah' as Href)}
+          style={[
+            styles.faceBanner,
+            { backgroundColor: faceVerified ? '#E8FBEF' : '#EFF6FF', borderColor: faceVerified ? '#BBF7D0' : '#BFDBFE' },
+          ]}
+        >
+          <View
+            style={[
+              styles.faceIconBox,
+              { backgroundColor: faceVerified ? '#16A34A' : '#0F6BFF' },
+            ]}
+          >
+            <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
+          </View>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={styles.faceBannerTitle}>
+              {faceVerified ? 'Wajah Pengawas Terverifikasi' : 'Verifikasi Wajah Pengawas (AI On-Device)'}
+            </Text>
+            <Text style={styles.faceBannerSub}>
+              {faceVerified
+                ? 'Akses penerbitan Token Sesi Kunci (6 angka) aktif hari ini.'
+                : 'Ketuk untuk daftar & verifikasi wajah lokal sebelum menerbitkan Token Sesi Kunci.'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#64748B" />
+        </Pressable>
+
         <StatGrid>
-          <StatCard label="Total ujian" value={daftar.length} />
-          <StatCard label="Ujian aktif" value={aktif} color={COLORS.green} />
-          <StatCard label="Terjadwal" value={terjadwal} color={COLORS.amber} />
-          <StatCard label="Selesai" value={daftar.length - aktif - terjadwal} color={COLORS.muted} />
+          <StatCard label="Total Ujian" value={daftar.length} />
+          <StatCard label="Ujian Aktif" value={aktif} color={COLORS.green} />
+          <StatCard label="Bank Soal" value={bankCount} color="#8B5CF6" />
+          <StatCard label="Hasil Masuk" value={resultCount} color={COLORS.amber} />
         </StatGrid>
 
-        <SectionTitle>Aksi cepat</SectionTitle>
+        <SectionTitle>Menu Guru & Pengawas</SectionTitle>
         <View style={styles.actions}>
-          <QuickAction label="Buat ujian" onPress={soon('Buat ujian')} />
-          <QuickAction label="Bank soal" onPress={soon('Bank soal')} />
-          <QuickAction label="Pantau siswa" onPress={soon('Pantau siswa')} />
-          <QuickAction label="Rekap nilai" onPress={soon('Rekap nilai')} />
+          <GuruActionTile
+            icon="qr-code-outline"
+            label="Token & QR Soal"
+            sub="6 kode kapital + QR"
+            highlight
+            onPress={() => router.push('/kelola-ujian-guru' as Href)}
+          />
+          <GuruActionTile
+            icon="scan-circle-outline"
+            label="Verifikasi Wajah"
+            sub={faceVerified ? 'Terverifikasi' : 'AI On-Device'}
+            highlight={!faceVerified}
+            onPress={() => router.push('/verifikasi-wajah' as Href)}
+          />
+          <GuruActionTile
+            icon="library-outline"
+            label="Bank Soal"
+            sub={`${bankCount} soal tersimpan`}
+            onPress={() => router.push('/bank-soal' as Href)}
+          />
+          <GuruActionTile
+            icon="key-outline"
+            label="Pengawasan & Kunci"
+            sub={`${violationCount} log • Token 6 angka`}
+            onPress={() => router.push('/pengawasan' as Href)}
+          />
+          <GuruActionTile
+            icon="bar-chart-outline"
+            label="Rekap Nilai"
+            sub={`${resultCount} peserta selesai`}
+            onPress={() => router.push('/rekap-nilai' as Href)}
+          />
+          <GuruActionTile
+            icon="person-circle-outline"
+            label="Profil & Sandi"
+            sub="Avatar & ubah password"
+            onPress={() => router.push('/profile' as Href)}
+          />
         </View>
 
-        <SectionTitle>Ujian saya</SectionTitle>
-        {memuat && <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 20 }} />}
-        {daftar.map((u) => (
-          <ListRow
-            key={u.id}
-            title={u.judul}
-            subtitle={`Kelas ${u.kelas}`}
-            right={STATUS_LABEL[u.status]}
-            rightColor={STATUS_COLOR[u.status]}
-            onPress={soon(u.judul)}
-          />
-        ))}
+        <SectionTitle>Ujian Saya (Ketuk untuk QR Token)</SectionTitle>
+        {memuat ? (
+          <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 20 }} />
+        ) : daftar.length === 0 ? (
+          <AppText variant="regular" size={13} color={COLORS.muted}>
+            Belum ada ujian yang ditugaskan.
+          </AppText>
+        ) : (
+          daftar.map((u) => (
+            <ListRow
+              key={u.id}
+              title={u.judul}
+              subtitle={`Kelas ${u.kelas} • Token: ${u.accessTokenPlain ?? u.accessTokenHint ?? '-'}`}
+              right={STATUS_LABEL[u.status]}
+              rightColor={STATUS_COLOR[u.status]}
+              onPress={() => setQrExam(u)}
+            />
+          ))
+        )}
       </ScrollView>
+
+      {qrExam ? (
+        <QrTokenDisplayModal
+          visible={Boolean(qrExam)}
+          examId={qrExam.id}
+          examTitle={qrExam.judul}
+          subjectName={`${qrExam.mapel} • Kelas ${qrExam.kelas}`}
+          token={qrExam.accessTokenPlain ?? 'KL7H55'}
+          onClose={() => setQrExam(null)}
+          onRotate={handleRotateQr}
+          rotating={rotating}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 24, paddingBottom: 48 },
+  content: { padding: 22, paddingBottom: 48 },
+  faceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  faceIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  faceBannerTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  faceBannerSub: { fontSize: 11, color: '#475569', marginTop: 2, lineHeight: 16 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  actionWrap: { flexBasis: '47%', flexGrow: 1 },
+  actionCard: { minHeight: 96 },
+  actionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: COLORS.soft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

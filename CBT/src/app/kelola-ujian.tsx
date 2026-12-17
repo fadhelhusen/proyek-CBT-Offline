@@ -17,6 +17,8 @@ import { InputField } from '@/components/InputField';
 import { GradientButton } from '@/components/GradientButton';
 import AppCard from '@/components/atoms/AppCard';
 import { COLORS } from '@/components/DashboardParts';
+import { QrTokenDisplayModal } from '@/components/QrTokenModal';
+import { examEngineService } from '@/services/examEngineService';
 
 type Form = { judul: string; mapel: string; kelas: string; guruId: string; status: UjianStatus };
 type Errors = Partial<Record<keyof Form, string>>;
@@ -44,6 +46,31 @@ export default function KelolaUjian() {
   const [errors, setErrors] = useState<Errors>({});
   const [pesan, setPesan] = useState('');
   const [menyimpan, setMenyimpan] = useState(false);
+
+  const [qrTarget, setQrTarget] = useState<{ exam: UjianAdmin; token: string } | null>(null);
+  const [rotatingQr, setRotatingQr] = useState(false);
+
+  const bukaQrToken = async (u: UjianAdmin) => {
+    const catalog = await examEngineService.listExamCatalog();
+    const matched = catalog.find((c) => c.id === u.id);
+    if (matched?.accessTokenPlain) {
+      setQrTarget({ exam: u, token: matched.accessTokenPlain });
+      return;
+    }
+    const created = await examEngineService.setExamAccessToken({ examId: u.id });
+    setQrTarget({ exam: u, token: created.plainToken });
+  };
+
+  const acakQrToken = async () => {
+    if (!qrTarget) return;
+    setRotatingQr(true);
+    try {
+      const next = await examEngineService.setExamAccessToken({ examId: qrTarget.exam.id });
+      setQrTarget({ exam: qrTarget.exam, token: next.plainToken });
+    } finally {
+      setRotatingQr(false);
+    }
+  };
 
   const muat = useCallback(async () => {
     if (!isAdmin) return;
@@ -133,7 +160,19 @@ export default function KelolaUjian() {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.center}><ActivityIndicator color="#2575FC" /></View>
-      </SafeAreaView>
+        {qrTarget ? (
+        <QrTokenDisplayModal
+          visible={Boolean(qrTarget)}
+          examId={qrTarget.exam.id}
+          examTitle={qrTarget.exam.judul}
+          subjectName={`${qrTarget.exam.mapel} • Kelas ${qrTarget.exam.kelas}`}
+          token={qrTarget.token}
+          onClose={() => setQrTarget(null)}
+          onRotate={acakQrToken}
+          rotating={rotatingQr}
+        />
+      ) : null}
+    </SafeAreaView>
     );
   }
   if (!isAdmin) {
@@ -142,7 +181,19 @@ export default function KelolaUjian() {
         <View style={styles.center}>
           <Text style={styles.muted}>Halaman ini khusus admin. Silakan login ulang.</Text>
         </View>
-      </SafeAreaView>
+        {qrTarget ? (
+        <QrTokenDisplayModal
+          visible={Boolean(qrTarget)}
+          examId={qrTarget.exam.id}
+          examTitle={qrTarget.exam.judul}
+          subjectName={`${qrTarget.exam.mapel} • Kelas ${qrTarget.exam.kelas}`}
+          token={qrTarget.token}
+          onClose={() => setQrTarget(null)}
+          onRotate={acakQrToken}
+          rotating={rotatingQr}
+        />
+      ) : null}
+    </SafeAreaView>
     );
   }
 
@@ -186,6 +237,9 @@ export default function KelolaUjian() {
               <Text style={[styles.status, { color: warna(u.status) }]}>
                 {STATUS.find((s) => s.key === u.status)?.label}
               </Text>
+            </Pressable>
+            <Pressable onPress={() => bukaQrToken(u)} hitSlop={8} style={styles.act}>
+              <Text style={[styles.actText, { color: COLORS.green }]}>QR</Text>
             </Pressable>
             <Pressable onPress={() => bukaUbah(u)} hitSlop={8} style={styles.act}>
               <Text style={styles.actText}>Ubah</Text>
@@ -267,6 +321,18 @@ export default function KelolaUjian() {
           </KeyboardAvoidingView>
         </View>
       </Modal>
+      {qrTarget ? (
+        <QrTokenDisplayModal
+          visible={Boolean(qrTarget)}
+          examId={qrTarget.exam.id}
+          examTitle={qrTarget.exam.judul}
+          subjectName={`${qrTarget.exam.mapel} • Kelas ${qrTarget.exam.kelas}`}
+          token={qrTarget.token}
+          onClose={() => setQrTarget(null)}
+          onRotate={acakQrToken}
+          rotating={rotatingQr}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

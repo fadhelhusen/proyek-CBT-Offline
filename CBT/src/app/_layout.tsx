@@ -3,20 +3,23 @@ import { Tabs, usePathname, useRouter } from 'expo-router';
 import type { Href } from 'expo-router';
 
 import { BottomNav, NAV_ITEMS } from '@/components/bottom-nav';
-import { AuthProvider } from '@/context/auth-context';
+import { AuthProvider, useAuth } from '@/context/auth-context';
+import { initLocalDatabase } from '@/database/sqlite';
 import { debugLog } from '@/lib/debug';
 import { currentUrl } from '@/lib/platform';
 
-// [DEBUG-SEMENTARA] catat URL setiap kali aplikasi dimuat ulang
 debugLog('BOOT ' + currentUrl());
 
-// [DEBUG-SEMENTARA] catat setiap perpindahan halaman
 function RouteLogger() {
   const pathname = usePathname();
 
   useEffect(() => {
     debugLog('RUTE -> ' + pathname);
   }, [pathname]);
+
+  useEffect(() => {
+    initLocalDatabase().catch(() => {});
+  }, []);
 
   return null;
 }
@@ -26,10 +29,13 @@ type TabBarProps = Parameters<TabBarFn>[0];
 
 function TabBar({ state }: TabBarProps) {
   const router = useRouter();
+  const { user } = useAuth();
   const currentRoute = state.routes[state.index]?.name;
   const current = NAV_ITEMS.find((i) => i.route === currentRoute);
 
   if (!current) return null;
+  // Guru dan Admin yang membuka halaman /profile tidak perlu melihat bottom-nav siswa
+  if (user && user.role !== 'siswa') return null;
 
   return (
     <BottomNav
@@ -61,33 +67,42 @@ export default function RootLayout() {
         <Tabs.Screen name="login-error" />
 
         {/* Callback Google OAuth */}
-        <Tabs.Screen
-          name="auth/callback"
-          options={{ href: null }}
-        />
+        <Tabs.Screen name="auth/callback" options={{ href: null }} />
 
-        {/* Halaman utama siswa */}
+        {/* 4 Menu Utama Siswa: Home, Ujian, Tugas, Profil */}
         <Tabs.Screen name="home-dashboard" />
         <Tabs.Screen name="ujian-list" />
         <Tabs.Screen name="tugas" />
-        <Tabs.Screen name="statistik" />
         <Tabs.Screen name="profile" />
 
-        {/* Dashboard guru dan admin */}
-        <Tabs.Screen name="dashboard-guru" />
-        <Tabs.Screen name="dashboard-admin" />
-        <Tabs.Screen name="kelola-akun" />
-        <Tabs.Screen name="kelola-ujian" />
-        <Tabs.Screen name="kelas-mapel" />
-        <Tabs.Screen name="sinkronisasi" />
-        <Tabs.Screen name="laporan" />
+        {/* Alur Ujian Offline Siswa */}
+        <Tabs.Screen name="detail-ujian" options={{ href: null }} />
+        <Tabs.Screen name="exam-readiness" options={{ href: null }} />
+        <Tabs.Screen name="token-ujian" options={{ href: null }} />
+        <Tabs.Screen name="exam-room" options={{ href: null }} />
+        <Tabs.Screen name="exam-completed" options={{ href: null }} />
+        <Tabs.Screen name="exam-lock-timeline" options={{ href: null }} />
 
-        {/* Halaman lainnya */}
-        <Tabs.Screen name="detail-ujian" />
-        <Tabs.Screen name="token-ujian" />
-        <Tabs.Screen name="exam-readiness" />
-        <Tabs.Screen name="exam-lock-timeline" />
-        <Tabs.Screen name="riwayat" />
+        {/* Dashboard & Fitur Guru / Pengawas */}
+        <Tabs.Screen name="dashboard-guru" options={{ href: null }} />
+        <Tabs.Screen name="verifikasi-wajah" options={{ href: null }} />
+        <Tabs.Screen name="bank-soal" options={{ href: null }} />
+        <Tabs.Screen name="kelola-ujian-guru" options={{ href: null }} />
+        <Tabs.Screen name="pengawasan" options={{ href: null }} />
+        <Tabs.Screen name="rekap-nilai" options={{ href: null }} />
+
+        {/* Dashboard & Fitur Admin */}
+        <Tabs.Screen name="dashboard-admin" options={{ href: null }} />
+        <Tabs.Screen name="kelola-akun" options={{ href: null }} />
+        <Tabs.Screen name="kelola-ujian" options={{ href: null }} />
+        <Tabs.Screen name="kelas-mapel" options={{ href: null }} />
+        <Tabs.Screen name="token-kunci" options={{ href: null }} />
+        <Tabs.Screen name="sinkronisasi" options={{ href: null }} />
+        <Tabs.Screen name="laporan" options={{ href: null }} />
+
+        {/* Legacy / non-tab routes */}
+        <Tabs.Screen name="statistik" options={{ href: null }} />
+        <Tabs.Screen name="explore" options={{ href: null }} />
       </Tabs>
     </AuthProvider>
   );

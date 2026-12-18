@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/images/splash-icon.png" alt="Logo EduCBT" width="140" />
+  <img src="./CBT/assets/images/splash-icon.png" alt="Logo EduCBT" width="140" />
 
   <h1>EduCBT — MTs. Darul Muttaqin</h1>
   <p><strong>Ujian Aman, Hasil Nyaman</strong></p>

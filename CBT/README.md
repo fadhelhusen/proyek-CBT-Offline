@@ -20,6 +20,10 @@
     <a href="./GuideBook_EduCBT_Lengkap.pdf">
       <strong>📘 Buka Buku Panduan Lengkap (PDF Visual)</strong>
     </a>
+    &nbsp;•&nbsp;
+    <a href="https://drive.google.com/drive/folders/1ApbrohtAZ0g_dSXrniPkkOddSeJ1LubJ?usp=sharing">
+      <strong>📂 Buka Folder Google Drive</strong>
+    </a>
   </p>
 </div>
 

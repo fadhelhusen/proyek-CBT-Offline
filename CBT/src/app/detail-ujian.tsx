@@ -1,13 +1,6 @@
-// src/app/detail-ujian.tsx
-// Dibuka dari tombol "Siap" / "Download" di home-dashboard:
-//   router.push({ pathname: '/detail-ujian', params: { id: 'matematika', status: 'siap' | 'download' } })
-//   status 'siap'     -> langsung tampil "OFFLINE READY"
-//   status 'download' -> tampil "BELUM DOWNLOAD" + alur download (simulasi UI)
-
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  Alert,
-  BackHandler,
+  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
@@ -16,266 +9,346 @@ import {
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { DownloadButton } from '@/components/DownloadButton';
+import type { Href } from 'expo-router';
 
-type ExamState = 'INITIAL' | 'PROGRESS' | 'SUCCESS' | 'READY';
-
-type ExamInfo = { title: string; questions: number; minutes: number; size: string };
-
-// Data contoh (ukuran file hanya simulasi UI). Ganti dengan data asli nanti.
-const EXAMS: Record<string, ExamInfo> = {
-  matematika: { title: 'Matematika', questions: 40, minutes: 90, size: '12.4 MB' },
-  'b-indonesia': { title: 'B. Indonesia', questions: 45, minutes: 90, size: '10.8 MB' },
-};
+import { GradientButton } from '@/components/GradientButton';
+import { useAuth } from '@/context/auth-context';
+import { examLocalRepository } from '@/data/local/examLocalRepository';
+import { safeGoBack, setActiveExamFlow, setBackBlocked } from '@/lib/back-navigation';
+import { examEngineService, type DownloadProgress } from '@/services/examEngineService';
+import type { ExamCatalogItem, LocalAttemptRecord, LocalExamRecord } from '@/types/cbt-exam';
 
 const C = {
+  bg: '#F8FBFF',
   ink: '#0F172A',
   muted: '#64748B',
   soft: '#94A3B8',
   blue: '#2575FC',
   blueTint: '#EAF2FF',
-  green: '#22C55E',
+  green: '#16A34A',
   greenTint: '#E8FBEF',
+  amber: '#D97706',
+  amberTint: '#FEF3C7',
+  red: '#DC2626',
+  redTint: '#FEE2E2',
 };
 
 export default function DetailUjianScreen() {
-  const { id, status } = useLocalSearchParams<{ id?: string; status?: string }>();
-  const exam = EXAMS[id ?? ''] ?? EXAMS.matematika;
-  const initialState: ExamState = status === 'siap' ? 'READY' : 'INITIAL';
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { user } = useAuth();
 
-  const [examState, setExamState] = useState<ExamState>(initialState);
-  const [showModal, setShowModal] = useState<boolean>(false);
-  const [progress, setProgress] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [catalogExam, setCatalogExam] = useState<ExamCatalogItem | null>(null);
+  const [localExam, setLocalExam] = useState<LocalExamRecord | null>(null);
+  const [attempt, setAttempt] = useState<LocalAttemptRecord | null>(null);
+  const [cachedTokenCount, setCachedTokenCount] = useState(0);
 
-  // Semua timer simulasi disimpan agar bisa dibatalkan (layar ini tidak di-unmount saat pindah halaman)
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const schedule = (fn: () => void, ms: number) => {
-    timers.current.push(setTimeout(fn, ms));
-  };
-  const clearTimers = () => {
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
-  };
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [progress, setProgress] = useState<DownloadProgress>({ step: '', percent: 0 });
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // Ujian / status berubah (mis. buka dari kartu lain) -> mulai dari awal
-  useEffect(() => {
-    clearTimers();
-    setExamState(initialState);
-    setShowModal(false);
-    setProgress(0);
-    return clearTimers;
-  }, [id, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadData = useCallback(async () => {
+    if (!id) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      await examEngineService.syncPendingResetsForStudent(user?.id);
+      const [catalog, loc, att, toks] = await Promise.all([
+        examEngineService.listExamCatalog({ kelas: user?.kelas }),
+        examLocalRepository.getLocalExam(id),
+        examLocalRepository.getAttemptByExamId(id),
+        examLocalRepository.getProctorTokensByExam(id),
+      ]);
+      const found = catalog.find((e) => e.id === id) ?? null;
+      setCatalogExam(found);
+      setLocalExam(loc);
+      setAttempt(att);
+      setCachedTokenCount(toks.filter((t) => t.used_locally === 0).length);
+      setActiveExamFlow(id, loc?.title ?? found?.judul ?? null);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Gagal memuat detail ujian.');
+    } finally {
+      setLoading(false);
+    }
+  }, [id, user]);
 
-  const goBack = () => router.navigate('/home-dashboard');
-
-  // Tombol back Android: kembali ke dashboard, tapi diblokir saat download berjalan
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (examState !== 'PROGRESS') router.navigate('/home-dashboard');
-        return true;
-      });
-      return () => sub.remove();
-    }, [examState]),
+      loadData();
+    }, [loadData]),
   );
 
-  // Simulasi alur proses download untuk kebutuhan UI/UX
-  const handleStartDownload = () => {
-    clearTimers();
-    setShowModal(false);
-    setExamState('PROGRESS');
-    setProgress(0);
+  useFocusEffect(
+    useCallback(() => {
+      setBackBlocked(
+        downloading ? 'Tunggu hingga proses unduh paket soal selesai.' : null,
+      );
+      return () => setBackBlocked(null);
+    }, [downloading]),
+  );
 
-    schedule(() => setProgress(58), 500);
-    schedule(() => setProgress(72), 1200);
-    schedule(() => setProgress(85), 1800);
-    schedule(() => {
-      setProgress(100);
-      // Jeda 300ms agar bar penuh dan angka 100% terlihat sebelum layar berubah hijau
-      schedule(() => setExamState('SUCCESS'), 300);
-    }, 2500);
+  const handleGoBack = () => {
+    if (downloading) return;
+    safeGoBack('/ujian-list' as Href, '/detail-ujian');
   };
 
-  const handleContinue = () => setExamState('READY');
+  const handleDownload = async () => {
+    if (!catalogExam) return;
+    setShowConfirmModal(false);
+    setErrorMsg('');
+    setDownloading(true);
+    try {
+      const saved = await examEngineService.downloadExamPackage(catalogExam, setProgress);
+      setLocalExam(saved);
+      const toks = await examLocalRepository.getProctorTokensByExam(catalogExam.id);
+      setCachedTokenCount(toks.filter((t) => t.used_locally === 0).length);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Gagal mengunduh paket ujian.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const title = localExam?.title ?? catalogExam?.judul ?? 'Detail Ujian';
+  const subject = localExam?.subject_name ?? catalogExam?.mapel ?? '-';
+  const kelas = localExam?.kelas || catalogExam?.kelas || user?.kelas || '-';
+  const durationMinutes = localExam
+    ? Math.round(localExam.duration_seconds / 60)
+    : catalogExam?.durasiMenit ?? 60;
+  const questionCount = localExam?.question_count ?? catalogExam?.jumlahSoal ?? 0;
+  const instructions =
+    localExam?.instructions ??
+    catalogExam?.instruksi ??
+    'Siapkan soal terlebih dahulu, lalu aktifkan Mode Pesawat agar ujian berjalan tenang dan lancar.';
+
+  const isDownloaded = Boolean(localExam?.downloaded_at);
+  const isCompleted =
+    attempt?.status === 'COMPLETED_LOCAL' ||
+    attempt?.status === 'EVALUATED' ||
+    attempt?.sync_status === 'SENT';
+  const isActiveOrLocked = attempt?.status === 'IN_PROGRESS' || attempt?.status === 'SUSPENDED';
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <Pressable onPress={handleGoBack} style={styles.backRow} hitSlop={10}>
+          <Ionicons name="arrow-back" size={22} color={C.ink} />
+          <Text style={styles.backText}>Kembali</Text>
+        </Pressable>
 
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <View style={styles.bgLight} />
-        <View style={styles.blob1} />
-        <View style={styles.blob2} />
-      </View>
-
-      {/* Tampilan Kondisional: Progress / Success State */}
-      {examState === 'PROGRESS' || examState === 'SUCCESS' ? (
-        <View style={styles.centerContainer}>
-          <Text style={styles.headerTitle}>Download Soal</Text>
-          <Text style={styles.headerSubtitle}>Simpan soal agar bisa offline</Text>
-
-          <View style={styles.downloadCard}>
-            <View
-              style={[
-                styles.iconCircleLarge,
-                examState === 'SUCCESS' && styles.iconCircleSuccess,
-              ]}
-            >
-              <Ionicons
-                name={examState === 'SUCCESS' ? 'checkmark' : 'arrow-down'}
-                size={36}
-                color={examState === 'SUCCESS' ? C.green : C.blue}
-              />
+        {/* Stepper 5 tahap */}
+        <View style={styles.stepper}>
+          {['1. Unduh', '2. Wajah', '3. Offline', '4. Kode', '5. Ujian'].map((s, idx) => (
+            <View key={s} style={[styles.stepPill, idx === 0 && styles.stepPillActive]}>
+              <Text style={[styles.stepText, idx === 0 && styles.stepTextActive]}>{s}</Text>
             </View>
-
-            <Text style={styles.statusTitle}>
-              {examState === 'PROGRESS' ? 'Mengunduh Soal' : 'Download Selesai'}
-            </Text>
-            <Text style={styles.statusSubtitle}>
-              {exam.title} • {exam.size} • Paket terenkripsi
-            </Text>
-
-            {/* Progress Bar */}
-            <View style={styles.progressBarBackground}>
-              <View
-                style={[
-                  styles.progressBarFill,
-                  {
-                    width: `${progress}%`,
-                    backgroundColor: examState === 'SUCCESS' ? C.green : C.blue,
-                  },
-                ]}
-              />
-            </View>
-            <Text style={[styles.progressText, examState === 'SUCCESS' && { color: C.green }]}>
-              {progress}%
-            </Text>
-          </View>
-
-          {examState === 'PROGRESS' && (
-            <Text style={styles.infoFooterText}>
-              Jangan tutup aplikasi selama proses download.
-            </Text>
-          )}
-
-          {examState === 'SUCCESS' && (
-            <DownloadButton
-              title="Lanjutkan"
-              onPress={handleContinue}
-              style={{ marginTop: 40 }}
-            />
-          )}
+          ))}
         </View>
-      ) : (
-        /* Tampilan Utama: Initial & Ready Offline State */
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          <Pressable
-            onPress={goBack}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Kembali"
-            style={styles.backButton}
-          >
-            <Ionicons name="chevron-back" size={22} color={C.ink} />
-          </Pressable>
 
-          <Text style={styles.screenTitle}>Detail Ujian</Text>
-          <Text style={styles.screenSubtitle}>
-            {examState === 'READY' ? 'Soal sudah siap offline' : 'Cek informasi sebelum mulai'}
-          </Text>
+        {loading ? (
+          <View style={styles.centerCard}>
+            <ActivityIndicator size="large" color={C.blue} />
+            <Text style={styles.mutedText}>Menyiapkan informasi ujian...</Text>
+          </View>
+        ) : (
+          <>
+            <View style={styles.heroCard}>
+              <View style={styles.badgeRow}>
+                <View
+                  style={[
+                    styles.statusBadge,
+                    {
+                      backgroundColor: isCompleted
+                        ? C.greenTint
+                        : isActiveOrLocked
+                          ? C.amberTint
+                          : isDownloaded
+                            ? C.greenTint
+                            : C.blueTint,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={
+                      isCompleted
+                        ? 'checkmark-circle'
+                        : isDownloaded
+                          ? 'cloud-done-outline'
+                          : 'cloud-download-outline'
+                    }
+                    size={14}
+                    color={
+                      isCompleted
+                        ? C.green
+                        : isActiveOrLocked
+                          ? C.amber
+                          : isDownloaded
+                            ? C.green
+                            : C.blue
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.statusText,
+                      {
+                        color: isCompleted
+                          ? C.green
+                          : isActiveOrLocked
+                            ? C.amber
+                            : isDownloaded
+                              ? C.green
+                              : C.blue,
+                      },
+                    ]}
+                  >
+                    {isCompleted
+                      ? 'UJIAN SELESAI'
+                      : attempt?.status === 'SUSPENDED'
+                        ? 'UJIAN DIJEDA'
+                        : attempt?.status === 'IN_PROGRESS'
+                          ? 'SEDANG DIKERJAKAN'
+                          : isDownloaded
+                            ? 'SIAP DIKERJAKAN'
+                            : 'PERLU DISIAPKAN'}
+                  </Text>
+                </View>
+                <Text style={styles.kelasTag}>Kelas {kelas}</Text>
+              </View>
 
-          {/* Card Ujian */}
-          <View style={styles.examCard}>
-            <View style={styles.iconCircle}>
-              <Ionicons name="document-text-outline" size={28} color="#FFFFFF" />
+              <Text style={styles.title}>{title}</Text>
+              <Text style={styles.subject}>{subject}</Text>
+
+              <View style={styles.metaGrid}>
+                <View style={styles.metaBox}>
+                  <Ionicons name="help-circle-outline" size={20} color={C.blue} />
+                  <Text style={styles.metaValue}>{questionCount} Soal</Text>
+                  <Text style={styles.metaLabel}>Pilihan Ganda</Text>
+                </View>
+                <View style={styles.metaBox}>
+                  <Ionicons name="time-outline" size={20} color={C.blue} />
+                  <Text style={styles.metaValue}>{durationMinutes} Menit</Text>
+                  <Text style={styles.metaLabel}>Durasi Ujian</Text>
+                </View>
+              </View>
             </View>
-            <Text style={styles.examTitle}>{exam.title}</Text>
-            <Text style={styles.examInfo}>
-              {exam.questions} soal • {exam.minutes} menit
-            </Text>
 
-            <View
-              style={[
-                styles.badge,
-                { backgroundColor: examState === 'READY' ? C.greenTint : '#FEF3C7' },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.badgeText,
-                  { color: examState === 'READY' ? '#16A34A' : '#D97706' },
-                ]}
-              >
-                {examState === 'READY' ? 'OFFLINE READY' : 'BELUM DOWNLOAD'}
-              </Text>
+            {/* Instruksi */}
+            <View style={styles.infoCard}>
+              <Text style={styles.cardHeading}>Petunjuk Ujian</Text>
+              <Text style={styles.bodyText}>{instructions}</Text>
+
+              {isDownloaded && localExam ? (
+                <View style={styles.verifiedBox}>
+                  <Ionicons name="shield-checkmark" size={18} color={C.green} />
+                  <View style={{ flex: 1, marginLeft: 10 }}>
+                    <Text style={styles.verifiedTitle}>Soal Sudah Tersimpan di HP</Text>
+                    <Text style={styles.verifiedSub}>
+                      {cachedTokenCount > 0
+                        ? 'Ujian ini sudah aman dan siap kamu kerjakan tanpa internet, termasuk bantuan pembuka dari pengawas.'
+                        : 'Ujian ini sudah aman dan siap kamu kerjakan tanpa perlu koneksi internet.'}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
             </View>
 
-            <Text style={styles.examDescription}>
-              Ujian hanya dapat dimulai setelah soal tersimpan offline dan token valid.
-            </Text>
-          </View>
+            {/* Progress download */}
+            {downloading ? (
+              <View style={styles.progressCard}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.progressStep}>{progress.step || 'Mengunduh...'}</Text>
+                  <Text style={styles.progressPct}>{progress.percent}%</Text>
+                </View>
+                <View style={styles.track}>
+                  <View style={[styles.fill, { width: `${progress.percent}%` }]} />
+                </View>
+              </View>
+            ) : null}
 
-          {/* List Ketentuan Ujian */}
-          <View style={styles.rulesContainer}>
-            <RuleItem
-              title={examState === 'READY' ? 'Soal tersimpan offline' : 'Dikerjakan offline'}
-            />
-            <RuleItem
-              title={examState === 'READY' ? 'Baterai cukup' : 'Tidak bisa keluar aplikasi saat ujian'}
-            />
-            <RuleItem
-              title={examState === 'READY' ? 'Mode aman siap diaktifkan' : 'Internet akan terdeteksi sistem'}
-            />
-          </View>
+            {errorMsg ? (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle-outline" size={18} color={C.red} />
+                <Text style={styles.errorText}>{errorMsg}</Text>
+              </View>
+            ) : null}
 
-          {/* Tombol Utama */}
-          <View style={styles.actionContainer}>
-            {examState === 'INITIAL' ? (
-              <DownloadButton title="Download Soal" onPress={() => setShowModal(true)} />
-            ) : (
-              <DownloadButton
-                title="Masukkan Token"
-                onPress={() => router.push('/token-ujian')}
-              />
-            )}
-          </View>
-        </ScrollView>
-      )}
+            {/* Tombol Aksi Utama */}
+            <View style={styles.actionArea}>
+              {isCompleted ? (
+                <GradientButton
+                  text="Lihat Status Kirim di Menu Tugas"
+                  onPress={() => router.navigate('/tugas' as Href)}
+                />
+              ) : isActiveOrLocked ? (
+                <GradientButton
+                  text={attempt?.status === 'SUSPENDED' ? 'Buka Jeda & Lanjutkan Ujian' : 'Lanjutkan Pengerjaan'}
+                  onPress={() =>
+                    router.push({ pathname: '/exam-room', params: { id } } as unknown as Href)
+                  }
+                />
+              ) : isDownloaded ? (
+                <>
+                  <GradientButton
+                    text="Lanjut Verifikasi Wajah Pengawas"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/verifikasi-wajah',
+                        params: { examId: id, examTitle: title },
+                      } as unknown as Href)
+                    }
+                  />
+                  <Pressable
+                    style={styles.secondaryBtn}
+                    onPress={() => setShowConfirmModal(true)}
+                    disabled={downloading}
+                  >
+                    <Ionicons name="refresh-outline" size={16} color={C.blue} />
+                    <Text style={styles.secondaryBtnText}>Perbarui Soal</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <GradientButton
+                  text={downloading ? 'Menyiapkan Soal...' : 'Siapkan Soal di HP'}
+                  onPress={() => setShowConfirmModal(true)}
+                />
+              )}
+            </View>
+          </>
+        )}
+      </ScrollView>
 
-      {/* Modal Konfirmasi Download */}
+      {/* Modal Konfirmasi Unduh */}
       <Modal
-        visible={showModal}
+        visible={showConfirmModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowModal(false)}
+        onRequestClose={() => setShowConfirmModal(false)}
       >
-        <View style={styles.modalOverlay}>
+        <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <View style={styles.modalIconCircle}>
-              <Ionicons name="arrow-down" size={28} color={C.blue} />
+            <View style={styles.modalIcon}>
+              <Ionicons name="cloud-download-outline" size={28} color={C.blue} />
             </View>
-            <Text style={styles.modalTitle}>Download Soal?</Text>
-            <Text style={styles.modalSubtitle}>
-              Pastikan koneksi stabil. Setelah selesai, soal bisa dikerjakan offline.
+            <Text style={styles.modalTitle}>Siapkan Soal Sekarang?</Text>
+            <Text style={styles.modalDesc}>
+              Soal &ldquo;{title}&rdquo; akan disimpan sementara di HP kamu supaya kamu tetap bisa mengerjakan ujian dengan lancar meski tanpa internet.
             </Text>
-
-            <DownloadButton
-              title="Download"
-              onPress={handleStartDownload}
-              style={{ marginBottom: 10 }}
-            />
-            <DownloadButton
-              title="Batal"
-              onPress={() => setShowModal(false)}
-              style={styles.cancelButton}
-              textStyle={styles.cancelButtonText}
-            />
+            <View style={styles.modalBtns}>
+              <Pressable style={styles.cancelBtn} onPress={() => setShowConfirmModal(false)}>
+                <Text style={styles.cancelBtnText}>Nanti Dulu</Text>
+              </Pressable>
+              <Pressable style={styles.confirmBtn} onPress={handleDownload}>
+                <Text style={styles.confirmBtnText}>Siapkan Soal</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -283,141 +356,169 @@ export default function DetailUjianScreen() {
   );
 }
 
-// Komponen kecil untuk baris ketentuan
-const RuleItem = ({ title }: { title: string }) => (
-  <View style={styles.ruleItem}>
-    <Ionicons name="checkmark-circle" size={20} color={C.green} />
-    <Text style={styles.ruleText}>{title}</Text>
-  </View>
-);
-
-const cardShadow = {
-  shadowColor: '#0D1F47',
-  shadowOffset: { width: 0, height: 8 },
-  shadowOpacity: 0.06,
-  shadowRadius: 12,
-  elevation: 2,
-};
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FBFF' },
-
-  // Latar sama seperti login / splash
-  bgLight: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#F8FAFC' },
-  blob1: { position: 'absolute', top: -50, left: -100, width: 350, height: 350, borderRadius: 175, backgroundColor: '#DDEBFF', opacity: 0.6 },
-  blob2: { position: 'absolute', top: 200, right: -100, width: 300, height: 300, borderRadius: 150, backgroundColor: '#E5F2FF', opacity: 0.6 },
-
-  scrollContent: { flexGrow: 1, padding: 20, paddingBottom: 32 },
-  centerContainer: { flex: 1, padding: 20, justifyContent: 'center', alignItems: 'center' },
-
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+  safe: { flex: 1, backgroundColor: C.bg },
+  scroll: { padding: 22, paddingBottom: 44 },
+  backRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  backText: { fontSize: 15, fontWeight: '600', color: C.ink, marginLeft: 8 },
+  stepper: { flexDirection: 'row', gap: 6, marginBottom: 18 },
+  stepPill: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: '#EAF2FF',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-    ...cardShadow,
   },
-  screenTitle: { fontSize: 24, fontWeight: '700', color: C.ink },
-  screenSubtitle: { fontSize: 14, color: C.muted, marginBottom: 20 },
-  headerTitle: { fontSize: 22, fontWeight: '700', color: C.ink },
-  headerSubtitle: { fontSize: 14, color: C.muted, marginBottom: 30 },
-
-  examCard: {
+  stepPillActive: { backgroundColor: C.blue },
+  stepText: { fontSize: 11, fontWeight: '700', color: '#475569' },
+  stepTextActive: { color: '#FFFFFF' },
+  centerCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
-    padding: 20,
+    padding: 32,
     alignItems: 'center',
-    marginBottom: 20,
-    ...cardShadow,
+    gap: 12,
   },
-  iconCircle: {
+  mutedText: { fontSize: 13, color: C.muted },
+  heroCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 26,
+    padding: 20,
+    shadowColor: '#0D1F47',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
+    elevation: 4,
+    marginBottom: 16,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  statusText: { fontSize: 11, fontWeight: '800' },
+  kelasTag: { fontSize: 12, fontWeight: '600', color: C.muted },
+  title: { fontSize: 22, fontWeight: '800', color: C.ink },
+  subject: { fontSize: 14, color: C.muted, marginTop: 4 },
+  metaGrid: { flexDirection: 'row', gap: 12, marginTop: 18 },
+  metaBox: {
+    flex: 1,
+    backgroundColor: '#F8FBFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2EEFF',
+  },
+  metaValue: { fontSize: 16, fontWeight: '800', color: C.ink, marginTop: 6 },
+  metaLabel: { fontSize: 11, color: C.muted, marginTop: 2 },
+  infoCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 18,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#EEF2FF',
+  },
+  cardHeading: { fontSize: 15, fontWeight: '700', color: C.ink, marginBottom: 8 },
+  bodyText: { fontSize: 13, color: '#475569', lineHeight: 20 },
+  verifiedBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.greenTint,
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 14,
+  },
+  verifiedTitle: { fontSize: 13, fontWeight: '700', color: C.green },
+  verifiedSub: { fontSize: 11, color: '#15803D', marginTop: 2 },
+  progressCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressStep: { fontSize: 13, fontWeight: '600', color: C.ink, flex: 1 },
+  progressPct: { fontSize: 13, fontWeight: '800', color: C.blue },
+  track: { height: 8, backgroundColor: '#E2EEFF', borderRadius: 999, overflow: 'hidden', marginTop: 10 },
+  fill: { height: '100%', backgroundColor: C.blue, borderRadius: 999 },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: C.redTint,
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 16,
+  },
+  errorText: { flex: 1, fontSize: 12, color: C.red, fontWeight: '600' },
+  actionArea: { gap: 12, marginTop: 4 },
+  secondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  secondaryBtnText: { fontSize: 14, fontWeight: '600', color: C.blue },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 26,
+    padding: 24,
+    alignItems: 'center',
+  },
+  modalIcon: {
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: C.blue,
+    backgroundColor: C.blueTint,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  examTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
-  examInfo: { fontSize: 13, color: C.muted, marginTop: 4 },
-  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, marginTop: 10 },
-  badgeText: { fontSize: 11, fontWeight: '700' },
-  examDescription: { fontSize: 12, color: C.muted, textAlign: 'center', marginTop: 12 },
-
-  rulesContainer: { gap: 12, marginBottom: 30 },
-  ruleItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    padding: 14,
-    borderRadius: 16,
-    gap: 10,
-    ...cardShadow,
-  },
-  ruleText: { fontSize: 14, fontWeight: '500', color: '#334155' },
-  actionContainer: { marginTop: 'auto' },
-
-  // Modal & download card
-  modalOverlay: {
+  modalTitle: { fontSize: 18, fontWeight: '800', color: C.ink },
+  modalDesc: { fontSize: 13, color: C.muted, textAlign: 'center', lineHeight: 20, marginTop: 8 },
+  modalBtns: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 22 },
+  cancelBtn: {
     flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.4)',
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
   },
-  modalCard: {
-    backgroundColor: '#FFFFFF',
-    width: '100%',
-    borderRadius: 24,
-    padding: 24,
+  cancelBtnText: { fontSize: 14, fontWeight: '600', color: '#475569' },
+  confirmBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: C.blue,
     alignItems: 'center',
-  },
-  modalIconCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: C.blueTint,
     justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
   },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: C.ink, marginBottom: 8 },
-  modalSubtitle: { fontSize: 13, color: C.muted, textAlign: 'center', marginBottom: 20 },
-  cancelButton: { backgroundColor: '#F1F5F9' },
-  cancelButtonText: { color: '#334155' },
-
-  downloadCard: {
-    backgroundColor: '#FFFFFF',
-    width: '100%',
-    borderRadius: 24,
-    padding: 24,
-    alignItems: 'center',
-    ...cardShadow,
-  },
-  iconCircleLarge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: C.blueTint,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  iconCircleSuccess: { backgroundColor: C.greenTint },
-  statusTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
-  statusSubtitle: { fontSize: 12, color: C.muted, marginTop: 4, marginBottom: 20 },
-  progressBarBackground: {
-    width: '100%',
-    height: 8,
-    backgroundColor: '#E2E8F0',
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  progressBarFill: { height: '100%', borderRadius: 4 },
-  progressText: { fontSize: 12, fontWeight: '600', color: C.blue, marginTop: 8 },
-  infoFooterText: { fontSize: 12, color: C.soft, marginTop: 20, textAlign: 'center' },
+  confirmBtnText: { fontSize: 14, fontWeight: '700', color: '#FFFFFF' },
 });

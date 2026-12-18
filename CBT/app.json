@@ -1,23 +1,32 @@
 {
   "expo": {
-    "name": "CBT",
+    "name": "EduCBT",
     "slug": "CBT",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "cbt",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/images/icon.png",
+      "infoPlist": {
+        "NSCameraUsageDescription": "CBT memerlukan akses kamera untuk memindai QR Code token soal, verifikasi wajah pengawas lokal, dan foto profil."
+      }
     },
     "android": {
       "package": "com.advan.cbt",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "allowBackup": false,
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -25,16 +34,38 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "./plugins/withAndroidShortCxxPath",
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#FFFFFF",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 220
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-status-bar",
+      "expo-sqlite",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "CBT memerlukan izin kamera untuk memindai QR Code token soal dan verifikasi wajah pengawas secara lokal."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CBT memerlukan izin galeri untuk memilih foto profil.",
+          "cameraPermission": "CBT memerlukan izin kamera untuk mengambil foto profil."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
@@ -47,9 +78,9 @@
         }
       },
       "eas": {
-        "projectId": "7af650f1-0d4f-46f1-978d-f741236229b6"
+        "projectId": "eb3d1626-d976-41f8-8a38-be5b25983d55"
       }
     },
-    "owner": "fadlifernando10s-team"
+    "owner": "irfanmubarok17s-team"
   }
 }

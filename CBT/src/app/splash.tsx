@@ -1,14 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   StatusBar,
   Animated,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import type { Href } from 'expo-router';
 
 import { useAuth } from '@/context/auth-context';
 import { ROLE_HOME } from '@/constants/roles';
@@ -16,8 +17,8 @@ import { debugLog } from '@/lib/debug';
 import { currentUrl } from '@/lib/platform';
 
 export default function SplashScreenPage() {
-  const progress = useRef(new Animated.Value(0)).current;
-  const { user, initializing } = useAuth();
+  const [progress] = useState(() => new Animated.Value(0));
+  const { user, pendingGoogle, initializing } = useAuth();
 
   // Animasi progress bar.
   useEffect(() => {
@@ -49,12 +50,17 @@ export default function SplashScreenPage() {
 
     const timer = setTimeout(() => {
       sudahPindah.current = true;
-      debugLog('SPLASH pindah ke ' + (user ? ROLE_HOME[user.role] : '/login') + ' (user=' + (user?.role ?? 'null') + ')');
-      router.replace(user ? ROLE_HOME[user.role] : '/login');
-    }, 3000);
+      const target: Href = user
+        ? ROLE_HOME[user.role]
+        : pendingGoogle
+          ? ('/google-register' as Href)
+          : ('/login' as Href);
+      debugLog('SPLASH pindah ke ' + String(target));
+      router.replace(target);
+    }, 1800);
 
     return () => clearTimeout(timer);
-  }, [initializing, user]);
+  }, [initializing, user, pendingGoogle]);
 
   const progressWidth = progress.interpolate({
     inputRange: [0, 1],
@@ -73,19 +79,13 @@ export default function SplashScreenPage() {
 
       <View style={styles.content}>
         <View style={styles.logoContainer}>
-          <LinearGradient
-            colors={['#2575FC', '#4A90E2']}
-            style={styles.logo}
-          >
-            <Ionicons
-              name="cube"
-              size={40}
-              color="#FFFFFF"
-            />
-          </LinearGradient>
+          <Image
+            source={require('../../assets/images/splash-icon.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
+            accessibilityLabel="Logo EduCBT"
+          />
         </View>
-
-        <Text style={styles.title}>EduCBT</Text>
 
         <Text style={styles.subtitle}>
           Ujian Aman, Hasil Nyaman
@@ -99,7 +99,7 @@ export default function SplashScreenPage() {
             ]}
           >
             <LinearGradient
-              colors={['#2575FC', '#51D7F5']}
+              colors={['#5B3CC4', '#2EC4B6']}
               style={StyleSheet.absoluteFill}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
@@ -108,7 +108,7 @@ export default function SplashScreenPage() {
         </View>
 
         <Text style={styles.loadingText}>
-          Loading secure environment...
+          Menyiapkan ruang ujianmu...
         </Text>
       </View>
     </View>
@@ -119,7 +119,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: 'center',
-    backgroundColor: '#F4F7FB',
+    backgroundColor: '#FFFFFF',
   },
   bgLight: {
     position: 'absolute',
@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
   },
   blob1: {
     position: 'absolute',
@@ -136,8 +136,8 @@ const styles = StyleSheet.create({
     width: 300,
     height: 300,
     borderRadius: 150,
-    backgroundColor: '#DDEBFF',
-    opacity: 0.7,
+    backgroundColor: '#EDE9FE',
+    opacity: 0.65,
   },
   blob2: {
     position: 'absolute',
@@ -146,8 +146,8 @@ const styles = StyleSheet.create({
     width: 250,
     height: 250,
     borderRadius: 125,
-    backgroundColor: '#E5F2FF',
-    opacity: 0.7,
+    backgroundColor: '#CCFBF1',
+    opacity: 0.65,
   },
   content: {
     alignItems: 'center',
@@ -155,31 +155,18 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   logoContainer: {
-    shadowColor: '#2575FC',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  logo: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: {
-    fontFamily: 'Inter_700Bold',
-    fontWeight: 'bold',
-    fontSize: 28,
-    color: '#0F172A',
-    marginTop: 24,
+  logoImage: {
+    width: 210,
+    height: 210,
   },
   subtitle: {
     fontFamily: 'Inter_400Regular',
-    fontSize: 12,
+    fontSize: 13,
     color: '#64748B',
-    marginTop: 4,
+    marginTop: 8,
   },
   progressTrack: {
     width: 160,

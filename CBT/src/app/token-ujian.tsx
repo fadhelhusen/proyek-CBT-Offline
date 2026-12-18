@@ -106,6 +106,15 @@ export default function TokenUjianScreen() {
     verifyAndStart(scannedCode);
   };
 
+  const handleGoBack = () => {
+    if (isVerifying) return;
+    if (id) {
+      router.navigate({ pathname: '/exam-readiness', params: { id } } as unknown as Href);
+    } else {
+      router.navigate('/ujian-list' as Href);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
@@ -114,24 +123,24 @@ export default function TokenUjianScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Pressable onPress={() => router.back()} style={styles.backRow} hitSlop={10}>
+        <Pressable onPress={handleGoBack} style={styles.backRow} hitSlop={10}>
           <Ionicons name="arrow-back" size={22} color="#0F172A" />
-          <Text style={styles.backText}>Readiness Check</Text>
+          <Text style={styles.backText}>Cek Kesiapan</Text>
         </Pressable>
 
-        {/* Stepper */}
+        {/* Stepper 5 tahap */}
         <View style={styles.stepper}>
-          {['1. Unduh', '2. Offline', '3. Token', '4. Ujian'].map((s, idx) => (
+          {['1. Unduh', '2. Wajah', '3. Offline', '4. Kode', '5. Ujian'].map((s, idx) => (
             <View
               key={s}
               style={[
                 styles.stepPill,
-                idx === 2 && styles.stepPillActive,
-                idx < 2 && styles.stepPillDone,
+                idx === 3 && styles.stepPillActive,
+                idx < 3 && styles.stepPillDone,
               ]}
             >
               <Text
-                style={[styles.stepText, (idx === 2 || idx < 2) && styles.stepTextActive]}
+                style={[styles.stepText, (idx === 3 || idx < 3) && styles.stepTextActive]}
               >
                 {s}
               </Text>
@@ -140,9 +149,9 @@ export default function TokenUjianScreen() {
         </View>
 
         <View style={styles.heading}>
-          <AppText variant="title">Token Soal</AppText>
+          <AppText variant="title">Kode Masuk Ujian</AppText>
           <AppText variant="subtitle">
-            Masukkan 6 kode kapital atau pindai QR Code dari Guru
+            Masukkan 6 kode huruf/angka atau scan QR dari gurumu
           </AppText>
         </View>
 
@@ -154,11 +163,11 @@ export default function TokenUjianScreen() {
           <Text style={styles.subjectTitle}>{exam?.title ?? 'Ujian'}</Text>
           <Text style={styles.subjectMeta}>
             {exam?.subject_name ?? '-'}
-            {exam?.access_token_hint ? ` • Hint: ${exam.access_token_hint}` : ''}
+            {exam?.access_token_hint ? ` • Awalan kode: ${exam.access_token_hint}` : ''}
           </Text>
 
           <Text style={styles.description}>
-            Ketik kombinasi 6 kode huruf kapital & angka (contoh: KL7H55) untuk membuka ruang ujian offline.
+            Ketik 6 huruf kapital & angka dari guru (contoh: KL7H55) untuk mulai mengerjakan.
           </Text>
 
           <View style={{ width: '100%', marginTop: 18 }}>
@@ -179,11 +188,11 @@ export default function TokenUjianScreen() {
             {isVerifying ? (
               <View style={styles.loadingBtn}>
                 <ActivityIndicator color="#FFFFFF" />
-                <Text style={styles.loadingText}>Memverifikasi Token...</Text>
+                <Text style={styles.loadingText}>Memeriksa Kode...</Text>
               </View>
             ) : (
               <GradientButton
-                text="Verifikasi & Mulai Ujian"
+                text="Mulai Ujian Sekarang"
                 onPress={() => verifyAndStart(token)}
               />
             )}
@@ -203,7 +212,7 @@ export default function TokenUjianScreen() {
             style={({ pressed }) => [styles.qrBtn, pressed && { opacity: 0.85 }]}
           >
             <Ionicons name="qr-code-outline" size={20} color="#0F6BFF" />
-            <Text style={styles.qrBtnText}>Scan QR Code Token Soal</Text>
+            <Text style={styles.qrBtnText}>Scan QR Code dari Guru</Text>
           </Pressable>
         </AppCard>
       </ScrollView>

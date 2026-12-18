@@ -18,6 +18,7 @@ import type { Href } from 'expo-router';
 import { GradientButton } from '@/components/GradientButton';
 import { examLocalRepository } from '@/data/local/examLocalRepository';
 import { checkExamScheduleWindow } from '@/domain/validators';
+import { faceAiService } from '@/services/faceAiService';
 import { proctorService, type OfflineReadinessReport } from '@/services/proctorService';
 import type { LocalExamRecord } from '@/types/cbt-exam';
 
@@ -27,6 +28,7 @@ export default function ExamReadinessScreen() {
   const [exam, setExam] = useState<LocalExamRecord | null>(null);
   const [questionCount, setQuestionCount] = useState(0);
   const [netReport, setNetReport] = useState<OfflineReadinessReport | null>(null);
+  const [proctorFaceVerified, setProctorFaceVerified] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const recheckAll = useCallback(async () => {
@@ -34,14 +36,16 @@ export default function ExamReadinessScreen() {
       setLoading(false);
       return;
     }
-    const [loc, qs, report] = await Promise.all([
+    const [loc, qs, report, faceStat] = await Promise.all([
       examLocalRepository.getLocalExam(id),
       examLocalRepository.getExamQuestions(id),
       proctorService.checkOfflineReadiness(),
+      faceAiService.getExamProctorFaceStatus(id),
     ]);
     setExam(loc);
     setQuestionCount(qs.length);
     setNetReport(report);
+    setProctorFaceVerified(faceStat.verified);
     setLoading(false);
   }, [id]);
 
@@ -52,15 +56,17 @@ export default function ExamReadinessScreen() {
         if (active) setLoading(false);
         return;
       }
-      const [loc, qs, report] = await Promise.all([
+      const [loc, qs, report, faceStat] = await Promise.all([
         examLocalRepository.getLocalExam(id),
         examLocalRepository.getExamQuestions(id),
         proctorService.checkOfflineReadiness(),
+        faceAiService.getExamProctorFaceStatus(id),
       ]);
       if (!active) return;
       setExam(loc);
       setQuestionCount(qs.length);
       setNetReport(report);
+      setProctorFaceVerified(faceStat.verified);
       setLoading(false);
     })();
     const unsub = proctorService.subscribeNetwork((report) => {
@@ -78,39 +84,54 @@ export default function ExamReadinessScreen() {
   const packageOk = questionCount > 0 && (exam?.needs_update ?? 0) === 0;
   // Pada perangkat mobile wajib Mode Pesawat / offline; di web dev boleh lanjut untuk pratinjau
   const offlineOk = Boolean(netReport?.isOfflineReady) || Platform.OS === 'web';
-  const canProceed = Boolean(exam && packageOk && scheduleCheck.open && offlineOk);
+  const canProceed = Boolean(
+    exam && packageOk && proctorFaceVerified && scheduleCheck.open && offlineOk,
+  );
 
   const checks = [
     {
-      title: 'Paket soal tersimpan offline',
+      title: 'Soal sudah siap di HP',
       description: packageOk
-        ? `${questionCount} soal terverifikasi SHA-256 di SQLite.`
-        : 'Soal belum diunduh. Kembali ke Detail Ujian.',
+        ? `${questionCount} soal sudah tersimpan dan siap kamu kerjakan.`
+        : 'Soal belum disiapkan. Kembali ke Detail Ujian dulu ya.',
       ok: packageOk,
     },
     {
-      title: 'Jadwal ujian aktif',
+      title: 'Verifikasi wajah pengawas',
+      description: proctorFaceVerified
+        ? 'Wajah pengawas sudah terverifikasi untuk sesi ujian ini.'
+        : 'Wajib verifikasi wajah pengawas dulu sebelum mematikan koneksi.',
+      ok: proctorFaceVerified,
+    },
+    {
+      title: 'Waktu ujian sedang dibuka',
       description: scheduleCheck.open
-        ? 'Waktu pengerjaan ujian terbuka.'
-        : scheduleCheck.reason ?? 'Di luar jadwal ujian.',
+        ? 'Kamu sudah bisa masuk dan mulai mengerjakan.'
+        : scheduleCheck.reason ?? 'Ujian belum dibuka atau sudah berakhir.',
       ok: scheduleCheck.open,
     },
     {
-      title: 'Mode Offline / Mode Pesawat',
+      title: 'Mode Pesawat aktif',
       description:
         netReport?.isOfflineReady
-          ? 'Koneksi internet terputus. Perangkat aman untuk ujian.'
+          ? 'Internet sudah mati. Ujian bisa berjalan tenang tanpa gangguan.'
           : Platform.OS === 'web'
-            ? 'Pratinjau Web: cek Mode Pesawat aktif penuh pada build Android/iOS.'
-            : 'Wi-Fi / Data masih menyala. Aktifkan Mode Pesawat terlebih dahulu.',
+            ? 'Mode pratinjau browser aktif.'
+            : 'Wi-Fi atau data seluler masih menyala. Aktifkan Mode Pesawat dulu ya.',
       ok: offlineOk,
     },
-    {
-      title: 'Proteksi Ruang Ujian',
-      description: 'FLAG_SECURE & kunci otomatis saat keluar aplikasi aktif.',
-      ok: true,
-    },
   ];
+
+  const handleGoBack = () => {
+    if (id) {
+      router.navigate({
+        pathname: '/verifikasi-wajah',
+        params: { examId: id, examTitle: exam?.title ?? '' },
+      } as unknown as Href);
+    } else {
+      router.navigate('/ujian-list' as Href);
+    }
+  };
 
   const handleContinue = () => {
     if (!id || !canProceed) return;
@@ -121,26 +142,26 @@ export default function ExamReadinessScreen() {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Pressable onPress={() => router.back()} style={styles.backRow} hitSlop={10}>
+        <Pressable onPress={handleGoBack} style={styles.backRow} hitSlop={10}>
           <Ionicons name="arrow-back" size={22} color="#0F172A" />
-          <Text style={styles.backText}>Detail Ujian</Text>
+          <Text style={styles.backText}>Verifikasi Wajah</Text>
         </Pressable>
 
-        {/* Stepper */}
+        {/* Stepper 5 tahap */}
         <View style={styles.stepper}>
-          {['1. Unduh', '2. Offline', '3. Token', '4. Ujian'].map((s, idx) => (
+          {['1. Unduh', '2. Wajah', '3. Offline', '4. Kode', '5. Ujian'].map((s, idx) => (
             <View
               key={s}
               style={[
                 styles.stepPill,
-                idx === 1 && styles.stepPillActive,
-                idx < 1 && styles.stepPillDone,
+                idx === 2 && styles.stepPillActive,
+                idx < 2 && styles.stepPillDone,
               ]}
             >
               <Text
                 style={[
                   styles.stepText,
-                  (idx === 1 || idx < 1) && styles.stepTextActive,
+                  (idx === 2 || idx < 2) && styles.stepTextActive,
                 ]}
               >
                 {s}
@@ -150,9 +171,9 @@ export default function ExamReadinessScreen() {
         </View>
 
         <View style={styles.header}>
-          <Text style={styles.heading}>Readiness Check</Text>
+          <Text style={styles.heading}>Matikan Koneksi</Text>
           <Text style={styles.subtitle}>
-            {exam ? `${exam.title} • ${exam.subject_name}` : 'Persiapan sebelum ujian dimulai'}
+            {exam ? `${exam.title} • ${exam.subject_name}` : 'Pastikan HP kamu sudah siap sebelum mulai'}
           </Text>
         </View>
 
@@ -175,27 +196,47 @@ export default function ExamReadinessScreen() {
                 />
               </View>
               <Text style={styles.heroStatus}>
-                {canProceed ? 'Perangkat Siap Ujian' : 'Aktifkan Mode Pesawat'}
+                {canProceed
+                  ? 'HP Kamu Sudah Siap!'
+                  : !proctorFaceVerified
+                    ? 'Verifikasi Wajah Pengawas Dulu Ya'
+                    : 'Aktifkan Mode Pesawat Dulu Ya'}
               </Text>
               <Text style={styles.heroSub}>
                 {canProceed
-                  ? 'Semua syarat terpenuhi. Lanjutkan untuk memasukkan Token Soal.'
-                  : 'Matikan Wi-Fi & Data Seluler lalu nyalakan Mode Pesawat pada perangkat Anda.'}
+                  ? 'Semua sudah siap. Lanjutkan untuk memasukkan kode masuk ujian dari guru.'
+                  : !proctorFaceVerified
+                    ? 'Sebelum mematikan koneksi, tunjukkan HP ini ke pengawas untuk verifikasi wajah dulu.'
+                    : 'Matikan Wi-Fi dan data seluler, lalu nyalakan Mode Pesawat agar kamu bisa mulai ujian.'}
               </Text>
             </View>
+
+            {!proctorFaceVerified && id ? (
+              <View style={{ marginBottom: 14 }}>
+                <GradientButton
+                  text="Verifikasi Wajah Pengawas Sekarang"
+                  onPress={() =>
+                    router.push({
+                      pathname: '/verifikasi-wajah',
+                      params: { examId: id, examTitle: exam?.title ?? '' },
+                    } as unknown as Href)
+                  }
+                />
+              </View>
+            ) : null}
 
             {/* Panduan Mode Pesawat bila masih online di mobile */}
             {!netReport?.isOfflineReady && Platform.OS !== 'web' ? (
               <View style={styles.warningCard}>
-                <Text style={styles.warningTitle}>Cara Memutus Koneksi di Android/iOS:</Text>
+                <Text style={styles.warningTitle}>Langkah Cepat Mematikan Internet:</Text>
                 <Text style={styles.warningDesc}>
-                  1. Tarik panel cepat (Quick Settings) dari atas layar.{'\n'}
+                  1. Usap layar dari atas ke bawah.{'\n'}
                   2. Matikan Wi-Fi dan Data Seluler.{'\n'}
-                  3. Aktifkan Mode Pesawat (Airplane Mode).
+                  3. Ketuk ikon Mode Pesawat.
                 </Text>
                 <Pressable onPress={() => Linking.openSettings()} style={styles.settingsBtn}>
                   <Ionicons name="settings-outline" size={16} color="#2575FC" />
-                  <Text style={styles.settingsBtnText}>Buka Pengaturan Perangkat</Text>
+                  <Text style={styles.settingsBtnText}>Buka Pengaturan HP</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -228,13 +269,13 @@ export default function ExamReadinessScreen() {
             <View style={{ marginTop: 24, gap: 10 }}>
               <View style={!canProceed ? { opacity: 0.5 } : undefined}>
                 <GradientButton
-                  text="Lanjutkan ke Token Soal"
+                  text="Lanjut Masukkan Kode Ujian"
                   onPress={handleContinue}
                 />
               </View>
               <Pressable onPress={recheckAll} style={styles.recheckBtn}>
                 <Ionicons name="refresh-outline" size={16} color="#2575FC" />
-                <Text style={styles.recheckText}>Periksa Ulang Status Jaringan</Text>
+                <Text style={styles.recheckText}>Cek Ulang Koneksi</Text>
               </Pressable>
             </View>
           </>

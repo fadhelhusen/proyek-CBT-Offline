@@ -28,31 +28,31 @@ export default function ExamCompletedScreen() {
             <Ionicons name="checkmark-done" size={44} color="#16A34A" />
           </View>
 
-          <Text style={styles.title}>Ujian Selesai Disimpan!</Text>
+          <Text style={styles.title}>Ujian Selesai!</Text>
           <Text style={styles.subtitle}>
-            {exam ? `${exam.title} • ${exam.subject_name}` : 'Jawaban tersimpan aman di perangkat'}
+            {exam ? `${exam.title} • ${exam.subject_name}` : 'Semua jawabanmu sudah tersimpan dengan aman'}
           </Text>
 
           <View style={styles.stepBox}>
-            <Text style={styles.stepHeading}>Langkah Pengiriman Jawaban:</Text>
+            <Text style={styles.stepHeading}>Satu langkah lagi untuk mengirim jawabanmu:</Text>
             <Text style={styles.stepItem}>
-              1. Matikan Mode Pesawat dan hubungkan kembali ke Wi-Fi / Data Seluler.
+              1. Matikan Mode Pesawat dan nyalakan kembali Wi-Fi atau data seluler.
             </Text>
             <Text style={styles.stepItem}>
-              2. Buka menu Tugas lalu tekan tombol &ldquo;Kirim Jawaban&rdquo;.
+              2. Buka menu Tugas lalu tekan &ldquo;Kirim Jawaban&rdquo;.
             </Text>
             <Text style={styles.stepItem}>
-              3. Simpan kode Tanda Terima Digital sebagai bukti pengiriman sah.
+              3. Simpan nomor bukti pengiriman sebagai tanda jawabanmu sudah diterima.
             </Text>
           </View>
 
           <Text style={styles.privacyNote}>
-            Catatan: Nilai ujian dihitung di server dan hanya diumumkan oleh Guru/Sekolah.
+            Hasil nilaimu akan diperiksa dan diumumkan langsung oleh guru atau sekolah.
           </Text>
 
           <View style={{ width: '100%', marginTop: 22 }}>
             <GradientButton
-              text="Buka Menu Tugas & Kirim Jawaban"
+              text="Kirim Jawaban di Menu Tugas"
               onPress={() => router.replace('/tugas' as Href)}
             />
           </View>

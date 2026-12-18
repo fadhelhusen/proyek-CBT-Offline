@@ -46,8 +46,8 @@ export function QrTokenDisplayModal({
   const qrPayload = buildExamTokenQrPayload({ examId, token, title: examTitle });
 
   const handleCopy = async () => {
-    const mode = await copyOrShareText(token, `Token Soal ${examTitle}`);
-    setCopiedNotice(mode === 'copied' ? 'Token disalin ke clipboard.' : 'Dialog bagikan dibuka.');
+    const mode = await copyOrShareText(token, `Kode Masuk Ujian ${examTitle}`);
+    setCopiedNotice(mode === 'copied' ? 'Kode berhasil disalin.' : 'Siap dibagikan.');
     setTimeout(() => setCopiedNotice(''), 2500);
   };
 
@@ -58,7 +58,7 @@ export function QrTokenDisplayModal({
           <View style={styles.headerRow}>
             <View style={styles.badge}>
               <Ionicons name="qr-code-outline" size={14} color="#0F6BFF" />
-              <Text style={styles.badgeText}>TOKEN SOAL + QR CODE</Text>
+              <Text style={styles.badgeText}>KODE & QR MASUK UJIAN</Text>
             </View>
             <Pressable onPress={handleClose} hitSlop={10} style={styles.closeBtn}>
               <Ionicons name="close" size={20} color="#64748B" />
@@ -73,12 +73,12 @@ export function QrTokenDisplayModal({
           </View>
 
           <View style={styles.tokenPill}>
-            <Text style={styles.tokenLabel}>KODE TOKEN (6 KARAKTER KAPITAL)</Text>
+            <Text style={styles.tokenLabel}>KODE MASUK UJIAN</Text>
             <Text style={styles.tokenCode}>{token}</Text>
           </View>
 
           <Text style={styles.helper}>
-            Siswa dapat memindai QR Code ini dari layar Token Ujian atau mengetik 6 kode kapital di atas secara manual.
+            Minta siswa memindai QR Code ini atau mengetik 6 kode di atas untuk langsung mulai mengerjakan.
           </Text>
 
           {copiedNotice ? <Text style={styles.copiedText}>{copiedNotice}</Text> : null}
@@ -86,7 +86,7 @@ export function QrTokenDisplayModal({
           <View style={styles.btnRow}>
             <Pressable style={styles.outlineBtn} onPress={handleCopy}>
               <Ionicons name="copy-outline" size={16} color="#0F6BFF" />
-              <Text style={styles.outlineBtnText}>Salin Token</Text>
+              <Text style={styles.outlineBtnText}>Salin Kode</Text>
             </Pressable>
             {onRotate ? (
               <Pressable
@@ -141,7 +141,7 @@ export function QrTokenScannerModal({
     if (scanned) return;
     const parsed = parseExamTokenQrPayload(result.data ?? '');
     if (!parsed) {
-      setScanError('QR Code bukan Token Soal CBT yang valid (harus 6 kode kapital).');
+      setScanError('QR Code ini tidak dikenali. Pastikan kamu memindai QR Code ujian dari gurumu.');
       return;
     }
     setScanned(true);
@@ -157,7 +157,7 @@ export function QrTokenScannerModal({
           <View style={styles.headerRow}>
             <View style={styles.badge}>
               <Ionicons name="scan-outline" size={14} color="#0F6BFF" />
-              <Text style={styles.badgeText}>SCAN QR TOKEN SOAL</Text>
+              <Text style={styles.badgeText}>SCAN QR UJIAN</Text>
             </View>
             <Pressable onPress={handleCloseScanner} hitSlop={10} style={styles.closeBtn}>
               <Ionicons name="close" size={20} color="#64748B" />
@@ -166,21 +166,21 @@ export function QrTokenScannerModal({
 
           <Text style={styles.title}>Arahkan ke QR Code</Text>
           <Text style={styles.subtitle}>
-            Pindai QR Code Token Soal yang ditampilkan Guru / Pengawas.
+            Pindai QR Code yang ditampilkan guru untuk langsung masuk ujian.
           </Text>
 
           {Platform.OS === 'web' ? (
             <View style={styles.webNotice}>
               <Ionicons name="camera-outline" size={32} color="#2575FC" />
               <Text style={styles.webNoticeText}>
-                Pemindaian QR kamera tersedia di aplikasi Android/iOS (Expo Go / Dev Build). Di browser web, silakan ketik 6 kode kapital secara manual.
+                Scan QR lewat kamera tersedia di aplikasi HP. Di browser, kamu bisa langsung ketik 6 kode dari guru secara manual.
               </Text>
             </View>
           ) : !permission?.granted ? (
             <View style={styles.webNotice}>
               <Ionicons name="lock-closed-outline" size={32} color="#D97706" />
               <Text style={styles.webNoticeText}>
-                Izin kamera dibutuhkan untuk memindai QR Code Token Soal.
+                Izinkan akses kamera agar kamu bisa memindai QR Code dari guru.
               </Text>
               <Pressable
                 style={[styles.outlineBtn, { marginTop: 12 }]}

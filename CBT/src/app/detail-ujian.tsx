@@ -1,7 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  BackHandler,
   Modal,
   Pressable,
   ScrollView,
@@ -18,6 +17,7 @@ import type { Href } from 'expo-router';
 import { GradientButton } from '@/components/GradientButton';
 import { useAuth } from '@/context/auth-context';
 import { examLocalRepository } from '@/data/local/examLocalRepository';
+import { safeGoBack, setActiveExamFlow, setBackBlocked } from '@/lib/back-navigation';
 import { examEngineService, type DownloadProgress } from '@/services/examEngineService';
 import type { ExamCatalogItem, LocalAttemptRecord, LocalExamRecord } from '@/types/cbt-exam';
 
@@ -59,6 +59,7 @@ export default function DetailUjianScreen() {
     setLoading(true);
     setErrorMsg('');
     try {
+      await examEngineService.syncPendingResetsForStudent(user?.id);
       const [catalog, loc, att, toks] = await Promise.all([
         examEngineService.listExamCatalog({ kelas: user?.kelas }),
         examLocalRepository.getLocalExam(id),
@@ -70,6 +71,7 @@ export default function DetailUjianScreen() {
       setLocalExam(loc);
       setAttempt(att);
       setCachedTokenCount(toks.filter((t) => t.used_locally === 0).length);
+      setActiveExamFlow(id, loc?.title ?? found?.judul ?? null);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Gagal memuat detail ujian.');
     } finally {
@@ -85,13 +87,17 @@ export default function DetailUjianScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (!downloading) router.back();
-        return true;
-      });
-      return () => sub.remove();
+      setBackBlocked(
+        downloading ? 'Tunggu hingga proses unduh paket soal selesai.' : null,
+      );
+      return () => setBackBlocked(null);
     }, [downloading]),
   );
+
+  const handleGoBack = () => {
+    if (downloading) return;
+    safeGoBack('/ujian-list' as Href, '/detail-ujian');
+  };
 
   const handleDownload = async () => {
     if (!catalogExam) return;
@@ -120,7 +126,7 @@ export default function DetailUjianScreen() {
   const instructions =
     localExam?.instructions ??
     catalogExam?.instruksi ??
-    'Unduh paket soal terlebih dahulu, lalu aktifkan Mode Pesawat sebelum masuk ruang ujian.';
+    'Siapkan soal terlebih dahulu, lalu aktifkan Mode Pesawat agar ujian berjalan tenang dan lancar.';
 
   const isDownloaded = Boolean(localExam?.downloaded_at);
   const isCompleted =
@@ -133,14 +139,14 @@ export default function DetailUjianScreen() {
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <Pressable onPress={() => router.back()} style={styles.backRow} hitSlop={10}>
+        <Pressable onPress={handleGoBack} style={styles.backRow} hitSlop={10}>
           <Ionicons name="arrow-back" size={22} color={C.ink} />
           <Text style={styles.backText}>Kembali</Text>
         </Pressable>
 
-        {/* Stepper 4 tahap */}
+        {/* Stepper 5 tahap */}
         <View style={styles.stepper}>
-          {['1. Unduh', '2. Offline', '3. Token', '4. Ujian'].map((s, idx) => (
+          {['1. Unduh', '2. Wajah', '3. Offline', '4. Kode', '5. Ujian'].map((s, idx) => (
             <View key={s} style={[styles.stepPill, idx === 0 && styles.stepPillActive]}>
               <Text style={[styles.stepText, idx === 0 && styles.stepTextActive]}>{s}</Text>
             </View>
@@ -150,7 +156,7 @@ export default function DetailUjianScreen() {
         {loading ? (
           <View style={styles.centerCard}>
             <ActivityIndicator size="large" color={C.blue} />
-            <Text style={styles.mutedText}>Memuat detail paket ujian...</Text>
+            <Text style={styles.mutedText}>Menyiapkan informasi ujian...</Text>
           </View>
         ) : (
           <>
@@ -206,12 +212,12 @@ export default function DetailUjianScreen() {
                     {isCompleted
                       ? 'UJIAN SELESAI'
                       : attempt?.status === 'SUSPENDED'
-                        ? 'SESI TERKUNCI'
+                        ? 'UJIAN DIJEDA'
                         : attempt?.status === 'IN_PROGRESS'
                           ? 'SEDANG DIKERJAKAN'
                           : isDownloaded
-                            ? 'OFFLINE READY'
-                            : 'BELUM DIUNDUH'}
+                            ? 'SIAP DIKERJAKAN'
+                            : 'PERLU DISIAPKAN'}
                   </Text>
                 </View>
                 <Text style={styles.kelasTag}>Kelas {kelas}</Text>
@@ -236,17 +242,18 @@ export default function DetailUjianScreen() {
 
             {/* Instruksi */}
             <View style={styles.infoCard}>
-              <Text style={styles.cardHeading}>Instruksi & Keamanan Paket</Text>
+              <Text style={styles.cardHeading}>Petunjuk Ujian</Text>
               <Text style={styles.bodyText}>{instructions}</Text>
 
               {isDownloaded && localExam ? (
                 <View style={styles.verifiedBox}>
                   <Ionicons name="shield-checkmark" size={18} color={C.green} />
                   <View style={{ flex: 1, marginLeft: 10 }}>
-                    <Text style={styles.verifiedTitle}>Paket Soal Tersimpan Offline (SQLite)</Text>
+                    <Text style={styles.verifiedTitle}>Soal Sudah Tersimpan di HP</Text>
                     <Text style={styles.verifiedSub}>
-                      Hash SHA-256: {localExam.manifest_hash.slice(0, 16)}... •{' '}
-                      {cachedTokenCount} token kunci ter-cache
+                      {cachedTokenCount > 0
+                        ? 'Ujian ini sudah aman dan siap kamu kerjakan tanpa internet, termasuk bantuan pembuka dari pengawas.'
+                        : 'Ujian ini sudah aman dan siap kamu kerjakan tanpa perlu koneksi internet.'}
                     </Text>
                   </View>
                 </View>
@@ -282,7 +289,7 @@ export default function DetailUjianScreen() {
                 />
               ) : isActiveOrLocked ? (
                 <GradientButton
-                  text={attempt?.status === 'SUSPENDED' ? 'Buka Kunci & Lanjutkan Ujian' : 'Lanjutkan Pengerjaan'}
+                  text={attempt?.status === 'SUSPENDED' ? 'Buka Jeda & Lanjutkan Ujian' : 'Lanjutkan Pengerjaan'}
                   onPress={() =>
                     router.push({ pathname: '/exam-room', params: { id } } as unknown as Href)
                   }
@@ -290,9 +297,12 @@ export default function DetailUjianScreen() {
               ) : isDownloaded ? (
                 <>
                   <GradientButton
-                    text="Lanjut ke Pemeriksaan Kesiapan"
+                    text="Lanjut Verifikasi Wajah Pengawas"
                     onPress={() =>
-                      router.push({ pathname: '/exam-readiness', params: { id } } as unknown as Href)
+                      router.push({
+                        pathname: '/verifikasi-wajah',
+                        params: { examId: id, examTitle: title },
+                      } as unknown as Href)
                     }
                   />
                   <Pressable
@@ -301,12 +311,12 @@ export default function DetailUjianScreen() {
                     disabled={downloading}
                   >
                     <Ionicons name="refresh-outline" size={16} color={C.blue} />
-                    <Text style={styles.secondaryBtnText}>Perbarui Paket Soal</Text>
+                    <Text style={styles.secondaryBtnText}>Perbarui Soal</Text>
                   </Pressable>
                 </>
               ) : (
                 <GradientButton
-                  text={downloading ? 'Mengunduh Paket...' : 'Unduh Paket Soal Offline'}
+                  text={downloading ? 'Menyiapkan Soal...' : 'Siapkan Soal di HP'}
                   onPress={() => setShowConfirmModal(true)}
                 />
               )}
@@ -327,16 +337,16 @@ export default function DetailUjianScreen() {
             <View style={styles.modalIcon}>
               <Ionicons name="cloud-download-outline" size={28} color={C.blue} />
             </View>
-            <Text style={styles.modalTitle}>Unduh Paket Soal?</Text>
+            <Text style={styles.modalTitle}>Siapkan Soal Sekarang?</Text>
             <Text style={styles.modalDesc}>
-              Paket soal &ldquo;{title}&rdquo; akan disimpan ke database lokal (SQLite) dan diverifikasi SHA-256 agar dapat dikerjakan tanpa internet.
+              Soal &ldquo;{title}&rdquo; akan disimpan sementara di HP kamu supaya kamu tetap bisa mengerjakan ujian dengan lancar meski tanpa internet.
             </Text>
             <View style={styles.modalBtns}>
               <Pressable style={styles.cancelBtn} onPress={() => setShowConfirmModal(false)}>
-                <Text style={styles.cancelBtnText}>Batal</Text>
+                <Text style={styles.cancelBtnText}>Nanti Dulu</Text>
               </Pressable>
               <Pressable style={styles.confirmBtn} onPress={handleDownload}>
-                <Text style={styles.confirmBtnText}>Unduh Sekarang</Text>
+                <Text style={styles.confirmBtnText}>Siapkan Soal</Text>
               </Pressable>
             </View>
           </View>

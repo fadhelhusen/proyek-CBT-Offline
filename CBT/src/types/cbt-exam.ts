@@ -54,10 +54,15 @@ export interface LocalQuestionRecord {
   package_id: string;
   question_number: number;
   question_text: string;
+  question_image?: string | null;
   option_a: string;
+  option_a_image?: string | null;
   option_b: string;
+  option_b_image?: string | null;
   option_c: string;
+  option_c_image?: string | null;
   option_d: string;
+  option_d_image?: string | null;
   media_local_path: string | null;
 }
 
@@ -139,10 +144,15 @@ export interface BankSoalItem {
   guru_id: string;
   question_number: number;
   question_text: string;
+  question_image?: string | null;
   option_a: string;
+  option_a_image?: string | null;
   option_b: string;
+  option_b_image?: string | null;
   option_c: string;
+  option_c_image?: string | null;
   option_d: string;
+  option_d_image?: string | null;
   correct_option: AnswerOption;
   created_at: string;
 }

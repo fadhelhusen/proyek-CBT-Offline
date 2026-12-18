@@ -7,6 +7,8 @@ export type SessionUser = {
   role: Role;
   kelas?: string | null;
   mapel?: string | null;
+  email?: string | null;
+  is_active?: boolean;
 };
 
 export type UjianStatus = 'berlangsung' | 'terjadwal' | 'selesai';
@@ -36,6 +38,7 @@ export type Akun = {
   kelas?: string | null;
   mapel?: string | null;
   email?: string | null;
+  is_active?: boolean;
 };
 
 export type AkunInput = {

@@ -19,10 +19,20 @@ export async function getLocalDatabase(): Promise<SQLiteDatabase | null> {
         for (const stmt of MIGRATION_V1_STATEMENTS) {
           await txn.execAsync(stmt);
         }
-        try {
-          await txn.execAsync(`ALTER TABLE local_exams ADD COLUMN kelas TEXT NOT NULL DEFAULT '';`);
-        } catch {
-          // Column already exists
+        const alterColumns = [
+          `ALTER TABLE local_exams ADD COLUMN kelas TEXT NOT NULL DEFAULT '';`,
+          `ALTER TABLE local_questions ADD COLUMN question_image TEXT;`,
+          `ALTER TABLE local_questions ADD COLUMN option_a_image TEXT;`,
+          `ALTER TABLE local_questions ADD COLUMN option_b_image TEXT;`,
+          `ALTER TABLE local_questions ADD COLUMN option_c_image TEXT;`,
+          `ALTER TABLE local_questions ADD COLUMN option_d_image TEXT;`,
+        ];
+        for (const ddl of alterColumns) {
+          try {
+            await txn.execAsync(ddl);
+          } catch {
+            // Column already exists
+          }
         }
         await txn.runAsync(
           `INSERT OR REPLACE INTO local_schema_meta (key, value) VALUES ('schema_version', ?)`,

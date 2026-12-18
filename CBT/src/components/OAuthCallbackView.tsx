@@ -1,5 +1,4 @@
-import React, { useEffect } from 'react';
-
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -7,87 +6,76 @@ import {
   Text,
   View,
 } from 'react-native';
-
+import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
+import type { Href } from 'expo-router';
 
 import { useAuth } from '@/context/auth-context';
 import { ROLE_HOME } from '@/constants/roles';
-import { debugLog } from '@/lib/debug';
 import { oauthBoot } from '@/lib/oauth-return';
-import { currentUrl, isWeb } from '@/lib/platform';
+import { isWeb } from '@/lib/platform';
+import { parseOAuthCallbackUrl } from '@/utils/oauthCallback';
 
-// Tampilan hasil login Google. Prosesnya sendiri dijalankan oleh
-// AuthProvider, jadi tampilan ini aman dipakai di /auth/callback maupun di /.
 export function OAuthCallbackView() {
   const router = useRouter();
-  const { user, oauthStatus, oauthError } = useAuth();
+  const incomingUrl = Linking.useURL();
+  const { user, pendingGoogle, oauthStatus, oauthError, completeOAuthFromUrl } = useAuth();
+  const lastProcessedUrlRef = useRef<string | null>(null);
 
+  // Tangani deep-link callback native bila Expo Router mendarat langsung di /auth/callback
   useEffect(() => {
-    debugLog('VIEW callback tampil di ' + currentUrl());
-  }, []);
-
-  // Login Google berhasil: masuk ke dashboard sesuai peran.
-  useEffect(() => {
-    if (!user || oauthStatus !== 'success') return;
-
-    // Tab ini dibuka dari tab login (mode mobile): tutup, tab asal yang lanjut.
-    if (isWeb && window.opener) {
-      debugLog('VIEW menutup tab callback');
-      setTimeout(() => window.close(), 800);
-      return;
+    if (isWeb || !incomingUrl || lastProcessedUrlRef.current === incomingUrl) return;
+    const parsed = parseOAuthCallbackUrl(incomingUrl);
+    if (parsed.code || parsed.accessToken || parsed.error) {
+      lastProcessedUrlRef.current = incomingUrl;
+      completeOAuthFromUrl(incomingUrl).catch(() => {});
     }
+  }, [incomingUrl, completeOAuthFromUrl]);
 
-    debugLog('VIEW pindah ke ' + ROLE_HOME[user.role]);
-    router.replace(ROLE_HOME[user.role]);
+  // Berhasil login Google -> langsung ke dashboard sesuai role
+  useEffect(() => {
+    if (user && oauthStatus === 'success') {
+      router.replace(ROLE_HOME[user.role]);
+    }
   }, [user, oauthStatus, router]);
 
+  // Akun Google belum terdaftar -> langsung buka form pendaftaran akun Google!
+  useEffect(() => {
+    if (pendingGoogle && oauthStatus === 'needs_registration') {
+      router.replace('/google-register' as Href);
+    }
+  }, [pendingGoogle, oauthStatus, router]);
+
   const handleBackToLogin = () => {
-    router.replace('/login');
+    router.replace('/login' as Href);
   };
 
+  const hasIncomingNative = !isWeb && Boolean(incomingUrl);
   const tidakAdaProses =
-    oauthStatus === 'idle' && !oauthBoot.isCallback;
+    oauthStatus === 'idle' && !oauthBoot.isCallback && !hasIncomingNative;
 
   const hasError = oauthStatus === 'error' || tidakAdaProses;
-
   const message = tidakAdaProses
-    ? 'Tidak ada proses login Google yang sedang berjalan.'
-    : oauthError ?? 'Akun tidak dapat diverifikasi.';
+    ? 'Belum ada proses masuk yang berjalan. Silakan ulangi dari halaman Masuk.'
+    : oauthError ?? 'Akun kamu belum bisa kami verifikasi. Silakan coba lagi.';
 
   return (
     <View style={styles.container}>
       {hasError ? (
         <>
           <Text style={styles.errorIcon}>!</Text>
-
-          <Text style={styles.title}>
-            Login Google Gagal
-          </Text>
-
+          <Text style={styles.title}>Belum Berhasil Masuk</Text>
           <Text style={styles.message}>{message}</Text>
-
-          <Pressable
-            style={styles.button}
-            onPress={handleBackToLogin}
-          >
-            <Text style={styles.buttonText}>
-              Kembali ke Login
-            </Text>
+          <Pressable style={styles.button} onPress={handleBackToLogin}>
+            <Text style={styles.buttonText}>Kembali ke Halaman Masuk</Text>
           </Pressable>
         </>
       ) : (
         <>
-          <ActivityIndicator
-            size="large"
-            color="#208AEF"
-          />
-
-          <Text style={styles.title}>
-            Memverifikasi Akun
-          </Text>
-
+          <ActivityIndicator size="large" color="#2575FC" />
+          <Text style={styles.title}>Sebentar ya...</Text>
           <Text style={styles.message}>
-            Mohon tunggu, kami sedang memeriksa akun Google kamu.
+            Kami sedang menyiapkan akun Google kamu.
           </Text>
         </>
       )}
@@ -119,7 +107,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
     fontSize: 22,
     fontWeight: '700',
-    color: '#192F53',
+    color: '#0F172A',
     textAlign: 'center',
   },
   message: {
@@ -132,14 +120,14 @@ const styles = StyleSheet.create({
   },
   button: {
     marginTop: 24,
-    backgroundColor: '#376CCB',
+    backgroundColor: '#2575FC',
     paddingVertical: 13,
     paddingHorizontal: 24,
-    borderRadius: 8,
+    borderRadius: 12,
   },
   buttonText: {
     color: '#FFFFFF',
-    fontWeight: '600',
+    fontWeight: '700',
     fontSize: 14,
   },
 });

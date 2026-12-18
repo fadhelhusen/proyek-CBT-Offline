@@ -14,10 +14,10 @@ export function normalizeExamAccessToken(raw: string): string {
 export function validateExamAccessTokenFormat(raw: string): string | null {
   const clean = normalizeExamAccessToken(raw);
   if (clean.length !== 6) {
-    return 'Token soal harus terdiri dari 6 karakter huruf kapital & angka (contoh: KL7H55).';
+    return 'Masukkan 6 huruf kapital dan angka (contoh: KL7H55).';
   }
   if (!/^[A-Z0-9]{6}$/.test(clean)) {
-    return 'Token soal hanya boleh berisi huruf kapital (A-Z) dan angka (0-9).';
+    return 'Kode masuk hanya boleh berisi huruf kapital dan angka.';
   }
   return null;
 }
@@ -105,7 +105,7 @@ export function normalizeUnlockToken(raw: string): string {
 export function validateUnlockTokenFormat(raw: string): string | null {
   const clean = normalizeUnlockToken(raw);
   if (clean.length !== 6) {
-    return 'Token sesi kunci harus terdiri dari 6 angka (contoh: 482910).';
+    return 'Masukkan 6 angka kode pembuka (contoh: 482910).';
   }
   return null;
 }
@@ -120,23 +120,31 @@ export function generateNumericUnlockToken(): string {
 
 export function validateQuestionInput(input: {
   questionText: string;
+  questionImage?: string | null;
   optionA: string;
+  optionAImage?: string | null;
   optionB: string;
+  optionBImage?: string | null;
   optionC: string;
+  optionCImage?: string | null;
   optionD: string;
+  optionDImage?: string | null;
   correctOption: AnswerOption | '';
 }): string | null {
-  if (input.questionText.trim().length < 5) return 'Teks soal minimal 5 karakter.';
-  if (
-    !input.optionA.trim() ||
-    !input.optionB.trim() ||
-    !input.optionC.trim() ||
-    !input.optionD.trim()
-  ) {
-    return 'Seluruh pilihan jawaban A, B, C, dan D wajib diisi.';
+  const hasQuestion =
+    input.questionText.trim().length >= 3 || Boolean(input.questionImage?.trim());
+  if (!hasQuestion) {
+    return 'Isi teks pertanyaan (minimal 3 huruf) atau tambahkan gambar soal ya.';
+  }
+  const hasA = Boolean(input.optionA.trim() || input.optionAImage?.trim());
+  const hasB = Boolean(input.optionB.trim() || input.optionBImage?.trim());
+  const hasC = Boolean(input.optionC.trim() || input.optionCImage?.trim());
+  const hasD = Boolean(input.optionD.trim() || input.optionDImage?.trim());
+  if (!hasA || !hasB || !hasC || !hasD) {
+    return 'Lengkapi semua pilihan A, B, C, dan D (boleh teks, gambar, atau keduanya).';
   }
   if (!['A', 'B', 'C', 'D'].includes(input.correctOption)) {
-    return 'Pilih kunci jawaban yang benar (A, B, C, atau D).';
+    return 'Pilih jawaban yang benar (A, B, C, atau D).';
   }
   return null;
 }
@@ -177,7 +185,7 @@ export function assertNoAnswerKeyLeak(payload: unknown): void {
     }
     for (const [key, value] of Object.entries(current as Record<string, unknown>)) {
       if (forbiddenKeys.has(key.toLowerCase())) {
-        throw new Error(`Pelanggaran keamanan paket: ditemukan field terlarang "${key}".`);
+        throw new Error('Soal tidak dapat dibuka karena datanya tidak sesuai. Hubungi admin ya.');
       }
       if (value && typeof value === 'object') stack.push(value);
     }

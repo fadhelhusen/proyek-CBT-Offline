@@ -72,6 +72,12 @@ function proctorVerifiedKey(userId: string, scope = DEFAULT_SCOPE): string {
   return `cbt_proctor_verified_${userId}_${scope}`.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
+function examProctorVerifiedKey(examId: string): string {
+  return `cbt_exam_proctor_face_${examId}`.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+export const EXAM_PROCTOR_TEMPLATE_ID = 'proctor_room_shared';
+
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function decodeBase64ToBytes(input: string): Uint8Array {
@@ -105,7 +111,7 @@ function decodeBase64ToBytes(input: string): Uint8Array {
 
 async function decodeFrameWeb(frame: CapturedFrameInput): Promise<RgbaImage> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    throw new Error('Web canvas API tidak tersedia untuk dekode frame.');
+    throw new Error('Kamera belum bisa diproses di perangkat ini. Coba ulangi ya.');
   }
   const src =
     frame.uri &&
@@ -117,13 +123,13 @@ async function decodeFrameWeb(frame: CapturedFrameInput): Promise<RgbaImage> {
           : `data:image/jpeg;base64,${frame.base64}`
         : '';
 
-  if (!src) throw new Error('Data gambar kamera kosong.');
+  if (!src) throw new Error('Foto dari kamera belum terbaca. Coba ambil lagi ya.');
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.crossOrigin = 'anonymous';
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Gagal memuat frame kamera ke canvas.'));
+    el.onerror = () => reject(new Error('Gagal memproses foto kamera. Coba ulangi ya.'));
     el.src = src;
   });
 
@@ -135,7 +141,7 @@ async function decodeFrameWeb(frame: CapturedFrameInput): Promise<RgbaImage> {
   canvas.width = targetW;
   canvas.height = targetH;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D context tidak tersedia.');
+  if (!ctx) throw new Error('Kamera belum bisa diproses di perangkat ini.');
   ctx.drawImage(img, 0, 0, targetW, targetH);
   const imageData = ctx.getImageData(0, 0, targetW, targetH);
   return {
@@ -175,12 +181,12 @@ async function decodeCapturedFrameToRgba(frame: CapturedFrameInput): Promise<Rgb
   }
 
   if (!jpegBase64) {
-    throw new Error('Frame gambar dari kamera gagal dibaca. Ulangi pengambilan foto.');
+    throw new Error('Foto gagal terbaca. Coba ambil foto sekali lagi ya.');
   }
 
   const rawBytes = decodeBase64ToBytes(jpegBase64);
   if (rawBytes.length < 128) {
-    throw new Error('Data JPEG frame kamera tidak valid.');
+    throw new Error('Foto kurang jelas atau rusak. Coba ambil foto lagi ya.');
   }
 
   const decoded = jpeg.decode(rawBytes, {
@@ -274,7 +280,7 @@ export const faceAiService = {
       modelVersion: '4.0.0',
       threshold: CALIBRATED_SIMILARITY_THRESHOLD,
       notice:
-        'Inferensi 100% on-device (auto face-box localization + 192-D HOG/Appearance + Int8 Keystore + liveness). Foto mentah tidak pernah dikirim ke server.',
+        'Foto wajah hanya disimpan aman di HP ini dan tidak pernah dikirim ke mana pun.',
     };
   },
 
@@ -306,10 +312,10 @@ export const faceAiService = {
     symmetryScore: number;
   }> {
     if (!params.consent) {
-      throw new Error('Persetujuan biometrik lokal wajib dicentang.');
+      throw new Error('Centang persetujuan terlebih dahulu ya.');
     }
     if (!params.frames || params.frames.length === 0) {
-      throw new Error('Minimal 1 frame kamera diperlukan untuk pendaftaran wajah pengawas.');
+      throw new Error('Ambil minimal 1 foto wajah untuk mendaftar.');
     }
 
     const analyses: FacePixelAnalysis[] = [];
@@ -318,7 +324,7 @@ export const faceAiService = {
       const analysis = analyzeFacePixels(rgba);
       if (!analysis.valid) {
         throw new Error(
-          `Sampel #${i + 1}: ${analysis.reason ?? 'Wajah pengawas tidak terdeteksi jelas.'}`,
+          `Foto ke-${i + 1}: ${analysis.reason ?? 'Wajah belum terlihat jelas.'}`,
         );
       }
       analyses.push(analysis);
@@ -330,7 +336,7 @@ export const faceAiService = {
         const pairSim = cosineSimilarity(baseEmb, analyses[i].embedding);
         if (pairSim < 0.52) {
           throw new Error(
-            'Sampel wajah antar-frame terlalu berbeda. Pertahankan wajah menghadap kamera.',
+            'Posisi wajah terlalu banyak berubah. Coba tetap menghadap kamera ya.',
           );
         }
       }
@@ -393,6 +399,123 @@ export const faceAiService = {
     );
   },
 
+  async getExamProctorFaceStatus(
+    examId: string,
+  ): Promise<{ verified: boolean; verifiedAt?: string; similarity?: number }> {
+    if (!examId) return { verified: false };
+    try {
+      const raw = await AsyncStorage.getItem(examProctorVerifiedKey(examId));
+      if (!raw) return { verified: false };
+      const parsed = JSON.parse(raw) as { verifiedAt: string; similarity: number };
+      const ageMs = Date.now() - Date.parse(parsed.verifiedAt);
+      if (!Number.isFinite(ageMs) || ageMs > 8 * 3600 * 1000) {
+        return { verified: false };
+      }
+      return { verified: true, verifiedAt: parsed.verifiedAt, similarity: parsed.similarity };
+    } catch {
+      return { verified: false };
+    }
+  },
+
+  async markExamProctorFaceVerified(examId: string, similarity: number): Promise<void> {
+    if (!examId) return;
+    await AsyncStorage.setItem(
+      examProctorVerifiedKey(examId),
+      JSON.stringify({ verifiedAt: new Date().toISOString(), similarity }),
+    );
+  },
+
+  async clearExamProctorFaceVerified(examId: string): Promise<void> {
+    if (!examId) return;
+    await AsyncStorage.removeItem(examProctorVerifiedKey(examId)).catch(() => {});
+  },
+
+  /**
+   * Verifikasi wajah pengawas di HP siswa setelah download soal & sebelum mematikan koneksi.
+   * - Jika template wajah pengawas sudah terdaftar di HP ini, dicocokkan langsung dengan template tersebut.
+   * - Jika belum terdaftar di HP siswa, AI on-device memverifikasi wajah nyata + cek keaslian (liveness 2 frame).
+   */
+  async verifyLiveProctorFaceForExam(params: {
+    primaryFrame: CapturedFrameInput;
+    livenessFrame?: CapturedFrameInput;
+  }): Promise<FaceVerificationOutcome> {
+    const startMs = Date.now();
+    const existingTemplate = await this.getLocalTemplate(EXAM_PROCTOR_TEMPLATE_ID);
+    if (existingTemplate) {
+      return this.verifyProctorFaceOffline({
+        userId: EXAM_PROCTOR_TEMPLATE_ID,
+        primaryFrame: params.primaryFrame,
+        livenessFrame: params.livenessFrame,
+      });
+    }
+
+    const rgba1 = await decodeCapturedFrameToRgba(params.primaryFrame);
+    const analysis1 = analyzeFacePixels(rgba1);
+    if (!analysis1.valid) {
+      return {
+        matched: false,
+        faceDetected: analysis1.faceDetected,
+        similarity: 0,
+        threshold: CALIBRATED_SIMILARITY_THRESHOLD,
+        brightnessScore: analysis1.brightnessScore,
+        sharpnessScore: analysis1.sharpnessScore,
+        skinRatio: analysis1.skinRatio,
+        symmetryScore: analysis1.symmetryScore,
+        faceBox: analysis1.faceBox,
+        modelName: 'ondevice-face-vision-v4',
+        latencyMs: Date.now() - startMs,
+        reason: analysis1.reason ?? 'Wajah pengawas belum terlihat jelas di kamera.',
+      };
+    }
+
+    let livenessDelta: number | undefined;
+    let pairSim = 1;
+    if (params.livenessFrame) {
+      const rgba2 = await decodeCapturedFrameToRgba(params.livenessFrame);
+      livenessDelta = computeFramePixelDelta(rgba1, rgba2);
+      if (livenessDelta === 0) {
+        return {
+          matched: false,
+          faceDetected: true,
+          similarity: 0,
+          threshold: CALIBRATED_SIMILARITY_THRESHOLD,
+          brightnessScore: analysis1.brightnessScore,
+          sharpnessScore: analysis1.sharpnessScore,
+          skinRatio: analysis1.skinRatio,
+          symmetryScore: analysis1.symmetryScore,
+          faceBox: analysis1.faceBox,
+          livenessDelta,
+          modelName: 'ondevice-face-vision-v4',
+          latencyMs: Date.now() - startMs,
+          reason: 'Kamera terlihat diam. Coba kedip atau gerakkan wajah pengawas sedikit lalu ulangi.',
+        };
+      }
+      const analysis2 = analyzeFacePixels(rgba2);
+      if (analysis2.valid) {
+        pairSim = Math.max(0, cosineSimilarity(analysis1.embedding, analysis2.embedding));
+      }
+    }
+
+    const ok = pairSim >= 0.55;
+    return {
+      matched: ok,
+      faceDetected: true,
+      similarity: Number(pairSim.toFixed(4)),
+      threshold: 0.55,
+      brightnessScore: analysis1.brightnessScore,
+      sharpnessScore: analysis1.sharpnessScore,
+      skinRatio: analysis1.skinRatio,
+      symmetryScore: analysis1.symmetryScore,
+      faceBox: analysis1.faceBox,
+      livenessDelta,
+      modelName: 'ondevice-face-vision-v4',
+      latencyMs: Date.now() - startMs,
+      reason: ok
+        ? undefined
+        : 'Wajah pengawas bergeser terlalu cepat. Hadapkan wajah lurus ke kamera sebentar lalu ulangi.',
+    };
+  },
+
   async verifyProctorFaceOffline(params: {
     userId: string;
     primaryFrame: CapturedFrameInput;
@@ -415,7 +538,7 @@ export const faceAiService = {
         modelName: 'none',
         latencyMs: Date.now() - startMs,
         reason:
-          'Template wajah Pengawas belum terdaftar di perangkat ini. Lakukan pendaftaran wajah terlebih dahulu.',
+          'Wajahmu belum terdaftar di HP ini. Daftarkan wajah terlebih dahulu ya.',
       };
     }
 
@@ -466,7 +589,7 @@ export const faceAiService = {
             livenessDelta,
             modelName: template.modelName,
             latencyMs: Date.now() - startMs,
-            reason: 'Frame kamera terdeteksi statis/beku. Gerakkan sedikit wajah lalu ulangi.',
+            reason: 'Kamera terlihat diam. Coba kedip atau gerakkan sedikit wajahmu lalu ulangi.',
           };
         }
 
@@ -505,7 +628,7 @@ export const faceAiService = {
       latencyMs: Date.now() - startMs,
       reason: matched
         ? undefined
-        : `Wajah tidak cocok (${(safeSim * 100).toFixed(1)}% < threshold ${(template.threshold * 100).toFixed(0)}%). Hadapkan wajah lurus ke kamera dengan pencahayaan stabil.`,
+        : 'Wajah belum cocok. Hadapkan wajah lurus ke kamera di tempat yang terang lalu coba lagi.',
     };
   },
 };

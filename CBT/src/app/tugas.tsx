@@ -17,6 +17,7 @@ import { useAuth } from '@/context/auth-context';
 import { examLocalRepository } from '@/data/local/examLocalRepository';
 import { examEngineService } from '@/services/examEngineService';
 import { copyOrShareText } from '@/utils/clipboard';
+import { formatFriendlyError } from '@/utils/friendlyError';
 import type { LocalAttemptRecord, LocalExamRecord } from '@/types/cbt-exam';
 
 const FILTERS = ['Semua', 'Menunggu', 'Terkirim'] as const;
@@ -45,6 +46,7 @@ export default function TugasScreen() {
 
   const loadData = useCallback(async () => {
     try {
+      await examEngineService.syncPendingResetsForStudent(user?.id);
       const [atts, exams] = await Promise.all([
         examLocalRepository.listAllAttempts(),
         examLocalRepository.listLocalExams(),
@@ -53,10 +55,15 @@ export default function TugasScreen() {
       for (const e of exams) eMap[e.exam_id] = e;
       setAttempts(atts);
       setExamMap(eMap);
+    } catch (e) {
+      setNotice({
+        tone: 'err',
+        text: formatFriendlyError(e, 'Gagal memuat daftar jawaban tersimpan.'),
+      });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useFocusEffect(
     useCallback(() => {
@@ -78,15 +85,20 @@ export default function TugasScreen() {
       if (res.success && res.receipt) {
         setNotice({
           tone: 'ok',
-          text: `Jawaban terkirim! Tanda terima: ${res.receipt.receipt_code}`,
+          text: `Jawabanmu berhasil terkirim! Nomor bukti: ${res.receipt.receipt_code}`,
         });
       } else {
         setNotice({
           tone: 'err',
-          text: res.error ?? 'Gagal mengirim jawaban. Pastikan internet aktif.',
+          text: res.error ?? 'Belum bisa mengirim jawaban. Pastikan internet sudah menyala ya.',
         });
       }
       await loadData();
+    } catch (e) {
+      setNotice({
+        tone: 'err',
+        text: formatFriendlyError(e, 'Belum bisa mengirim jawaban. Coba lagi sebentar ya.'),
+      });
     } finally {
       setSyncingId(null);
     }
@@ -114,9 +126,9 @@ export default function TugasScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.blue]} />}
       >
-        <Text style={styles.title}>Tugas & Sinkronisasi</Text>
+        <Text style={styles.title}>Kirim Jawaban</Text>
         <Text style={styles.subtitle}>
-          Kirim jawaban ujian offline ke server & simpan tanda terima digital
+          Kirim hasil ujian yang sudah selesai dan simpan bukti pengirimannya
         </Text>
 
         {/* Filter Tabs */}
@@ -163,9 +175,9 @@ export default function TugasScreen() {
         ) : filtered.length === 0 ? (
           <View style={styles.emptyCard}>
             <Ionicons name="cloud-done-outline" size={38} color="#94A3B8" />
-            <Text style={styles.emptyTitle}>Belum ada antrean pengiriman</Text>
+            <Text style={styles.emptyTitle}>Belum ada jawaban yang perlu dikirim</Text>
             <Text style={styles.emptyDesc}>
-              Setelah kamu menyelesaikan ujian di menu Ujian, jawaban akan muncul di sini untuk disinkronkan saat internet aktif.
+              Setelah kamu menyelesaikan ujian, hasilnya akan muncul di sini supaya bisa langsung dikirim saat internet menyala.
             </Text>
           </View>
         ) : (
@@ -211,7 +223,7 @@ export default function TugasScreen() {
                 {isSent && att.receipt_code ? (
                   <View style={styles.receiptBox}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.receiptLabel}>TANDA TERIMA DIGITAL</Text>
+                      <Text style={styles.receiptLabel}>BUKTI PENGIRIMAN</Text>
                       <Text style={styles.receiptCode}>{att.receipt_code}</Text>
                     </View>
                     <Pressable

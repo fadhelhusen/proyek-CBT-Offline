@@ -119,19 +119,25 @@ export const examLocalRepository = {
       for (const q of params.questions) {
         await txn.runAsync(
           `INSERT INTO local_questions
-            (question_id, exam_id, package_id, question_number, question_text,
-             option_a, option_b, option_c, option_d, media_local_path)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (question_id, exam_id, package_id, question_number, question_text, question_image,
+             option_a, option_a_image, option_b, option_b_image, option_c, option_c_image,
+             option_d, option_d_image, media_local_path)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             q.question_id,
             q.exam_id,
             q.package_id,
             q.question_number,
             q.question_text,
+            q.question_image ?? null,
             q.option_a,
+            q.option_a_image ?? null,
             q.option_b,
+            q.option_b_image ?? null,
             q.option_c,
+            q.option_c_image ?? null,
             q.option_d,
+            q.option_d_image ?? null,
             q.media_local_path,
           ],
         );
@@ -641,7 +647,8 @@ export const examLocalRepository = {
       const targetIds = Object.values(store.attempts)
         .filter((a) => a.exam_id === examId)
         .map((a) => a.attempt_id);
-      if (targetIds.length === 0) return false;
+      const hasExam = Boolean(store.exams[examId]);
+      if (targetIds.length === 0 && !hasExam) return false;
 
       for (const attId of targetIds) {
         delete store.attempts[attId];
@@ -665,7 +672,6 @@ export const examLocalRepository = {
       `SELECT attempt_id FROM local_attempts WHERE exam_id = ?`,
       [examId],
     );
-    if (attempts.length === 0) return false;
 
     await db.withExclusiveTransactionAsync(async (txn) => {
       for (const row of attempts) {

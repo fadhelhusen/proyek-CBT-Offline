@@ -92,8 +92,8 @@ export default function TokenCodeInput({
         style={styles.input}
         accessibilityLabel={
           mode === 'numeric'
-            ? 'Masukkan 6 angka token sesi kunci'
-            : 'Masukkan 6 kode kapital token soal'
+            ? 'Masukkan 6 angka kode pembuka'
+            : 'Masukkan 6 kode masuk ujian'
         }
       />
     </View>

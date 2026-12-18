@@ -596,3 +596,189 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.change_student_password(text, text, text) TO anon, authenticated;
+
+
+-- =============================================================================
+-- 9. PENDAFTARAN AKUN GOOGLE & PERSETUJUAN ADMIN
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.pendaftaran_google (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  auth_user_id uuid NOT NULL UNIQUE,
+  google_email text NOT NULL,
+  nama text NOT NULL,
+  username text NOT NULL,
+  role text NOT NULL CHECK (role IN ('siswa', 'guru', 'admin')),
+  kelas text,
+  mapel text,
+  notes text,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  rejection_reason text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  reviewed_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_pendaftaran_google_status ON public.pendaftaran_google (status, created_at DESC);
+
+ALTER TABLE public.pendaftaran_google ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS pendaftaran_google_self_select ON public.pendaftaran_google;
+CREATE POLICY pendaftaran_google_self_select ON public.pendaftaran_google
+  FOR SELECT TO authenticated
+  USING (auth_user_id = (SELECT auth.uid()) OR private.is_staff_user());
+
+CREATE OR REPLACE FUNCTION public.get_my_google_registration()
+RETURNS SETOF public.pendaftaran_google
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT * FROM public.pendaftaran_google
+  WHERE auth_user_id = (SELECT auth.uid())
+  LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_my_google_registration() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_my_google_registration() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.submit_google_registration(
+  p_nama text,
+  p_username text,
+  p_role text,
+  p_kelas text DEFAULT NULL,
+  p_mapel text DEFAULT NULL,
+  p_notes text DEFAULT NULL
+)
+RETURNS public.pendaftaran_google
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid uuid := (SELECT auth.uid());
+  v_email text;
+  v_row public.pendaftaran_google;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Sesi Google tidak ditemukan.';
+  END IF;
+
+  SELECT email INTO v_email FROM auth.users WHERE id = v_uid;
+
+  INSERT INTO public.pendaftaran_google (
+    auth_user_id, google_email, nama, username, role, kelas, mapel, notes, status, rejection_reason, reviewed_at
+  ) VALUES (
+    v_uid, lower(COALESCE(v_email, '')), trim(p_nama), trim(p_username), p_role,
+    CASE WHEN p_role = 'siswa' THEN NULLIF(trim(COALESCE(p_kelas, '')), '') ELSE NULL END,
+    CASE WHEN p_role = 'guru' THEN NULLIF(trim(COALESCE(p_mapel, '')), '') ELSE NULL END,
+    NULLIF(trim(COALESCE(p_notes, '')), ''),
+    'pending', NULL, NULL
+  )
+  ON CONFLICT (auth_user_id) DO UPDATE SET
+    google_email = EXCLUDED.google_email,
+    nama = EXCLUDED.nama,
+    username = EXCLUDED.username,
+    role = EXCLUDED.role,
+    kelas = EXCLUDED.kelas,
+    mapel = EXCLUDED.mapel,
+    notes = EXCLUDED.notes,
+    status = 'pending',
+    rejection_reason = NULL,
+    reviewed_at = NULL
+  RETURNING * INTO v_row;
+
+  RETURN v_row;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.submit_google_registration(text, text, text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.submit_google_registration(text, text, text, text, text, text) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cancel_my_google_registration()
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  DELETE FROM public.pendaftaran_google
+  WHERE auth_user_id = (SELECT auth.uid())
+    AND status = 'pending';
+$$;
+
+REVOKE ALL ON FUNCTION public.cancel_my_google_registration() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.cancel_my_google_registration() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_list_google_registrations()
+RETURNS SETOF public.pendaftaran_google
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NOT private.is_staff_user() THEN
+    RAISE EXCEPTION 'Akses ditolak: khusus Admin.';
+  END IF;
+  RETURN QUERY
+  SELECT * FROM public.pendaftaran_google
+  ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_list_google_registrations() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_list_google_registrations() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_review_google_registration(
+  p_request_id uuid,
+  p_approve boolean,
+  p_rejection_reason text DEFAULT NULL
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_req public.pendaftaran_google;
+BEGIN
+  IF NOT private.is_staff_user() THEN
+    RAISE EXCEPTION 'Akses ditolak: khusus Admin.';
+  END IF;
+
+  SELECT * INTO v_req FROM public.pendaftaran_google WHERE id = p_request_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Data pengajuan tidak ditemukan.';
+  END IF;
+
+  IF p_approve THEN
+    INSERT INTO public.users (username, password_hash, nama, role, kelas, mapel, email)
+    VALUES (
+      v_req.username,
+      extensions.crypt('siswa123', extensions.gen_salt('bf')),
+      v_req.nama,
+      v_req.role,
+      v_req.kelas,
+      v_req.mapel,
+      v_req.google_email
+    )
+    ON CONFLICT (username) DO UPDATE SET
+      email = EXCLUDED.email,
+      nama = EXCLUDED.nama,
+      role = EXCLUDED.role,
+      kelas = EXCLUDED.kelas,
+      mapel = EXCLUDED.mapel;
+
+    UPDATE public.pendaftaran_google
+    SET status = 'approved', rejection_reason = NULL, reviewed_at = now()
+    WHERE id = p_request_id;
+  ELSE
+    UPDATE public.pendaftaran_google
+    SET status = 'rejected', rejection_reason = COALESCE(NULLIF(trim(p_rejection_reason), ''), 'Ditolak oleh Admin.'), reviewed_at = now()
+    WHERE id = p_request_id;
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.admin_review_google_registration(uuid, boolean, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.admin_review_google_registration(uuid, boolean, text) TO authenticated;

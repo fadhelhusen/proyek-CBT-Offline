@@ -1,11 +1,17 @@
 import { View, Text, StyleSheet, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Card } from '@/components/card';
 import { GradientButton } from '@/components/GradientButton';
 
 export default function LoginErrorScreen() {
+  const { reason } = useLocalSearchParams<{ reason?: string }>();
+  const messageText =
+    typeof reason === 'string' && reason.trim().length > 0
+      ? reason.trim()
+      : 'NISN, username, atau kata sandi belum cocok.\nCoba periksa kembali ya.';
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
@@ -21,10 +27,8 @@ export default function LoginErrorScreen() {
           <Ionicons name="warning" size={36} color="#EF4444" />
         </View>
 
-        <Text style={styles.title}>Login Gagal</Text>
-        <Text style={styles.message}>
-          NISN atau password tidak sesuai.{'\n'}Periksa kembali data akun kamu.
-        </Text>
+        <Text style={styles.title}>Belum Berhasil Masuk</Text>
+        <Text style={styles.message}>{messageText}</Text>
 
         {/* Memanfaatkan props colors untuk mengubah GradientButton menjadi merah */}
         <GradientButton 

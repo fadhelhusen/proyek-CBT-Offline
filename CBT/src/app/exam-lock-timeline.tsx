@@ -12,11 +12,11 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 
 const timelineItems = [
-  { title: 'Soal diunduh', description: 'Berhasil disiapkan' },
-  { title: 'Token diverifikasi', description: 'Berhasil disiapkan' },
-  { title: 'Mode offline aktif', description: 'Berhasil disiapkan' },
-  { title: 'Internet diblokir', description: 'Berhasil disiapkan' },
-  { title: 'Ujian siap dimulai', description: 'Berhasil disiapkan' },
+  { title: 'Soal sudah siap', description: 'Tersimpan aman di HP' },
+  { title: 'Kode masuk sesuai', description: 'Siap membuka ruang ujian' },
+  { title: 'Mode Pesawat aktif', description: 'Bebas gangguan selama ujian' },
+  { title: 'Layar terjaga', description: 'Fokus penuh pada soal' },
+  { title: 'Ujian siap dimulai', description: 'Selamat mengerjakan!' },
 ];
 
 export default function ExamLockTimelineScreen() {
@@ -40,9 +40,9 @@ export default function ExamLockTimelineScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
-          <Text style={styles.heading}>Exam Lock Timeline</Text>
+          <Text style={styles.heading}>Persiapan Ujian</Text>
           <Text style={styles.subtitle}>
-            Persiapan sebelum ujian dimulai
+            Pastikan semuanya siap sebelum kamu mulai mengerjakan
           </Text>
         </View>
 
@@ -98,12 +98,12 @@ export default function ExamLockTimelineScreen() {
             <View style={styles.buttonContent}>
               <ActivityIndicator size="small" color="#FFFFFF" />
               <Text style={styles.buttonText}>
-                Mengaktifkan Secure Mode...
+                Mengaktifkan Mode Fokus...
               </Text>
             </View>
           ) : (
             <Text style={styles.buttonText}>
-              Aktifkan Secure Mode
+              Aktifkan Mode Fokus
             </Text>
           )}
         </Pressable>

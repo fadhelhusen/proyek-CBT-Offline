@@ -2,9 +2,10 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform,
-  Pressable, ScrollView, StyleSheet, Text, View,
+  Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import type { Href } from 'expo-router';
 import { useAuth } from '@/context/auth-context';
@@ -14,10 +15,11 @@ import type { JenisRef, Referensi } from '@/data/types';
 import { InputField } from '@/components/InputField';
 import { GradientButton } from '@/components/GradientButton';
 import AppCard from '@/components/atoms/AppCard';
+import { VALID_KELAS } from '@/constants/kelas';
 import { COLORS } from '@/components/DashboardParts';
 
 const TAB: { key: JenisRef; label: string; contoh: string }[] = [
-  { key: 'kelas', label: 'Kelas', contoh: 'Contoh: X-A' },
+  { key: 'kelas', label: 'Kelas', contoh: 'Kelas 7, 8, 9' },
   { key: 'mapel', label: 'Mata pelajaran', contoh: 'Contoh: Matematika' },
 ];
 
@@ -27,7 +29,9 @@ export default function KelasMapel() {
   const [jenis, setJenis] = useState<JenisRef>('kelas');
   const [daftar, setDaftar] = useState<Referensi[]>([]);
   const [memuat, setMemuat] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [galat, setGalat] = useState('');
+  const [sukses, setSukses] = useState('');
 
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Referensi | null>(null);
@@ -37,12 +41,31 @@ export default function KelasMapel() {
   const [menyimpan, setMenyimpan] = useState(false);
 
   const info = TAB.find((t) => t.key === jenis)!;
+  const isKelasFixed = jenis === 'kelas';
 
   const muat = useCallback(async () => {
     if (!isAdmin) return;
     setMemuat(true);
     try {
-      setDaftar(await adminListRef(jenis));
+      const rows = await adminListRef(jenis);
+      if (jenis === 'kelas') {
+        const byName = new Map(rows.map((r) => [r.nama.trim(), r]));
+        setDaftar(
+          VALID_KELAS.map((k) => {
+            const match = byName.get(k);
+            return (
+              match ?? {
+                id: `kelas-${k}`,
+                jenis: 'kelas',
+                nama: k,
+                dipakai: 0,
+              }
+            );
+          }),
+        );
+      } else {
+        setDaftar(rows);
+      }
       setGalat('');
     } catch (e) {
       setGalat(e instanceof Error ? e.message : 'Gagal memuat data.');
@@ -52,6 +75,12 @@ export default function KelasMapel() {
   }, [isAdmin, jenis]);
 
   useFocusEffect(useCallback(() => { muat(); }, [muat]));
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await muat();
+    setRefreshing(false);
+  };
 
   const bukaTambah = () => {
     setEditing(null); setNama(''); setErrNama(''); setPesan(''); setModal(true);
@@ -65,8 +94,13 @@ export default function KelasMapel() {
     if (!nama.trim()) { setErrNama('Nama wajib diisi.'); return; }
     setMenyimpan(true);
     try {
-      if (editing) await adminUbahRef(editing.id, nama.trim());
-      else await adminTambahRef(jenis, nama.trim());
+      if (editing) {
+        await adminUbahRef(editing.id, nama.trim());
+        setSukses(`${info.label} "${nama.trim()}" berhasil diperbarui.`);
+      } else {
+        await adminTambahRef(jenis, nama.trim());
+        setSukses(`${info.label} "${nama.trim()}" berhasil ditambahkan.`);
+      }
       setModal(false);
       await muat();
     } catch (err) {
@@ -81,6 +115,7 @@ export default function KelasMapel() {
       if (!isAdmin) return;
       try {
         await adminHapusRef(r.id);
+        setSukses(`"${r.nama}" telah dihapus.`);
         await muat();
       } catch (err) {
         tampilkanGalat('Gagal menghapus', err instanceof Error ? err.message : 'Terjadi kesalahan.');
@@ -110,17 +145,38 @@ export default function KelasMapel() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+      >
         <View style={styles.topRow}>
-          <Pressable onPress={() => router.replace('/dashboard-admin' as Href)} hitSlop={10}>
-            <Text style={styles.back}>‹ Kembali</Text>
+          <Pressable
+            onPress={() => router.navigate('/dashboard-admin' as Href)}
+            hitSlop={10}
+            style={styles.backRow}
+          >
+            <Ionicons name="arrow-back" size={20} color={COLORS.text} />
+            <Text style={styles.back}>Kembali</Text>
           </Pressable>
-          <Pressable onPress={bukaTambah} style={styles.addBtn} accessibilityRole="button">
-            <Text style={styles.addText}>+ Tambah</Text>
-          </Pressable>
+          {!isKelasFixed ? (
+            <Pressable onPress={bukaTambah} style={styles.addBtn} accessibilityRole="button">
+              <Text style={styles.addText}>+ Tambah</Text>
+            </Pressable>
+          ) : null}
         </View>
         <Text style={styles.title}>Kelas & Mapel</Text>
         <Text style={styles.muted}>{daftar.length} {info.label.toLowerCase()} terdaftar</Text>
+
+        {!!sukses && (
+          <View style={styles.successBox}>
+            <Ionicons name="checkmark-circle" size={17} color={COLORS.green} />
+            <Text style={styles.successText}>{sukses}</Text>
+            <Pressable onPress={() => setSukses('')} hitSlop={8}>
+              <Ionicons name="close" size={16} color={COLORS.green} />
+            </Pressable>
+          </View>
+        )}
 
         <View style={styles.chips}>
           {TAB.map((t) => (
@@ -140,20 +196,37 @@ export default function KelasMapel() {
           <Text style={[styles.muted, { marginTop: 24, textAlign: 'center' }]}>Belum ada data.</Text>
         )}
 
+        {isKelasFixed ? (
+          <View style={styles.fixedInfoBox}>
+            <Ionicons name="lock-closed" size={16} color={COLORS.primary} />
+            <Text style={styles.fixedInfoText}>
+              Sekolah hanya menggunakan 3 kelas tetap: Kelas 7, Kelas 8, dan Kelas 9 (tanpa kelas tambahan).
+            </Text>
+          </View>
+        ) : null}
+
         {daftar.map((r) => (
           <AppCard key={r.id} style={styles.row} padding={16} radius={18}>
-            <Pressable style={{ flex: 1 }} onPress={() => bukaUbah(r)}>
-              <Text style={styles.name}>{r.nama}</Text>
+            <Pressable style={{ flex: 1 }} onPress={() => { if (!isKelasFixed) bukaUbah(r); }}>
+              <Text style={styles.name}>{isKelasFixed ? `Kelas ${r.nama}` : r.nama}</Text>
               <Text style={styles.sub}>
                 {r.dipakai > 0 ? `Dipakai ${r.dipakai} data` : 'Belum dipakai'}
               </Text>
             </Pressable>
-            <Pressable onPress={() => bukaUbah(r)} hitSlop={8} style={styles.act}>
-              <Text style={styles.actText}>Ubah</Text>
-            </Pressable>
-            <Pressable onPress={() => konfirmasiHapus(r)} hitSlop={8} style={styles.act}>
-              <Text style={[styles.actText, { color: COLORS.red }]}>Hapus</Text>
-            </Pressable>
+            {isKelasFixed ? (
+              <View style={styles.fixedTag}>
+                <Text style={styles.fixedTagText}>Tetap</Text>
+              </View>
+            ) : (
+              <>
+                <Pressable onPress={() => bukaUbah(r)} hitSlop={8} style={styles.act}>
+                  <Text style={styles.actText}>Ubah</Text>
+                </Pressable>
+                <Pressable onPress={() => konfirmasiHapus(r)} hitSlop={8} style={styles.act}>
+                  <Text style={[styles.actText, { color: COLORS.red }]}>Hapus</Text>
+                </Pressable>
+              </>
+            )}
           </AppCard>
         ))}
       </ScrollView>
@@ -197,7 +270,18 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   content: { padding: 24, paddingBottom: 48 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  back: { fontFamily: 'Inter_600SemiBold', fontSize: 14, color: COLORS.primary },
+  backRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  back: { fontFamily: 'Inter_600SemiBold', fontSize: 14, color: COLORS.text },
+  successBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#E8FBEF',
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 12,
+  },
+  successText: { flex: 1, fontFamily: 'Inter_600SemiBold', fontSize: 12, color: COLORS.green },
   addBtn: { backgroundColor: COLORS.primary, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999 },
   addText: { fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#FFFFFF' },
   title: { fontFamily: 'Inter_700Bold', fontSize: 24, color: COLORS.text },
@@ -218,4 +302,31 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: COLORS.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24 },
   sheetTitle: { fontFamily: 'Inter_700Bold', fontSize: 18, color: COLORS.text, marginBottom: 12 },
   cancel: { alignSelf: 'center', paddingVertical: 14 },
+  fixedInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 12,
+  },
+  fixedInfoText: {
+    flex: 1,
+    fontFamily: 'Inter_500Medium',
+    fontSize: 12,
+    color: '#1E40AF',
+    lineHeight: 17,
+  },
+  fixedTag: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  fixedTagText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 11,
+    color: COLORS.primary,
+  },
 });

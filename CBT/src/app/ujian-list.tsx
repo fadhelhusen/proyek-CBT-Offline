@@ -112,6 +112,7 @@ export default function UjianList() {
 
   const loadData = useCallback(async () => {
     try {
+      await examEngineService.syncPendingResetsForStudent(user?.id);
       const [catalog, localList, attempts] = await Promise.all([
         examEngineService.listExamCatalog({ kelas: user?.kelas }),
         examLocalRepository.listLocalExams(),
@@ -127,7 +128,7 @@ export default function UjianList() {
     } finally {
       setLoading(false);
     }
-  }, [user?.kelas]);
+  }, [user?.id, user?.kelas]);
 
   useFocusEffect(
     useCallback(() => {
@@ -156,7 +157,7 @@ export default function UjianList() {
     const att = attemptMap[exam.id];
     const loc = localMap[exam.id];
     if (att?.status === 'SUSPENDED') {
-      return { label: 'Terkunci', bg: C.redTint, fg: C.red };
+      return { label: 'Dijeda', bg: C.redTint, fg: C.red };
     }
     if (att?.status === 'IN_PROGRESS') {
       return { label: 'Lanjut', bg: C.amberTint, fg: C.amber };
@@ -171,7 +172,7 @@ export default function UjianList() {
     if (loc?.downloaded_at) {
       return { label: 'Siap', bg: C.greenTint, fg: C.green };
     }
-    return { label: 'Unduh', bg: C.blueTint, fg: C.blue };
+    return { label: 'Siapkan', bg: C.blueTint, fg: C.blue };
   };
 
   const handleOpen = (exam: ExamCatalogItem) => {
@@ -200,7 +201,7 @@ export default function UjianList() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.blue]} />}
         >
           <Text style={styles.title}>Daftar Ujian</Text>
-          <Text style={styles.subtitle}>Pilih mata pelajaran untuk unduh paket & mulai ujian</Text>
+          <Text style={styles.subtitle}>Pilih mata pelajaran untuk menyiapkan soal dan mulai ujian</Text>
 
           <View style={styles.search}>
             <SearchIcon />

@@ -3,7 +3,7 @@ import {
   ActivityIndicator,
   AppState,
   type AppStateStatus,
-  BackHandler,
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -17,13 +17,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import type { Href } from 'expo-router';
 
 import { GradientButton } from '@/components/GradientButton';
 import TokenCodeInput from '@/components/Molecules/TokenCodeInput';
+import { useAuth } from '@/context/auth-context';
 import { examLocalRepository } from '@/data/local/examLocalRepository';
-import { MAX_UNLOCK_ATTEMPTS } from '@/domain/rules/proctorToken';
+import {
+  getShuffledOptionsForQuestion,
+  shuffleQuestionsForAttempt,
+} from '@/domain/rules/examShuffle';
+import { setBackBlocked } from '@/lib/back-navigation';
 import { proctorService } from '@/services/proctorService';
 import { randomUuid } from '@/utils/sha256';
 import type {
@@ -34,7 +39,6 @@ import type {
   LocalQuestionRecord,
 } from '@/types/cbt-exam';
 
-const OPTIONS: readonly AnswerOption[] = ['A', 'B', 'C', 'D'];
 const FONT_SCALES = [16, 18, 20] as const;
 
 function formatClock(date: Date): string {
@@ -53,6 +57,8 @@ function formatTimer(totalSec: number): string {
 
 export default function OfflineExamRoomScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
+  const { user } = useAuth();
+  const studentDisplayName = user?.nama?.trim() || user?.username?.trim() || 'Peserta';
 
   const [loading, setLoading] = useState(true);
   const [exam, setExam] = useState<LocalExamRecord | null>(null);
@@ -67,6 +73,7 @@ export default function OfflineExamRoomScreen() {
   const [fontScaleIdx, setFontScaleIdx] = useState(0);
   const [showGrid, setShowGrid] = useState(false);
   const [showFinishDialog, setShowFinishDialog] = useState(false);
+  const [zoomImageUri, setZoomImageUri] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
 
   // State Proctoring Lock (Token Sesi Kunci 6 angka)
@@ -96,25 +103,29 @@ export default function OfflineExamRoomScreen() {
     setIsSuspended(true);
     setLockReason(reason);
 
-    await examLocalRepository.addViolationLog({
-      id: randomUuid(),
-      attempt_id: att.attempt_id,
-      event_type: eventType,
-      occurred_at: new Date().toISOString(),
-      metadata_json: JSON.stringify({
-        reason,
-        remaining_seconds: remainingRef.current,
-        question_index: idxRef.current,
-      }),
-      sync_status: 'PENDING',
-    });
+    try {
+      await examLocalRepository.addViolationLog({
+        id: randomUuid(),
+        attempt_id: att.attempt_id,
+        event_type: eventType,
+        occurred_at: new Date().toISOString(),
+        metadata_json: JSON.stringify({
+          reason,
+          remaining_seconds: remainingRef.current,
+          question_index: idxRef.current,
+        }),
+        sync_status: 'PENDING',
+      });
 
-    const updated = await examLocalRepository.transitionAttemptStatus({
-      attemptId: att.attempt_id,
-      nextStatus: 'SUSPENDED',
-      examUiStatus: 'TERKUNCI',
-    });
-    setAttempt(updated);
+      const updated = await examLocalRepository.transitionAttemptStatus({
+        attemptId: att.attempt_id,
+        nextStatus: 'SUSPENDED',
+        examUiStatus: 'TERKUNCI',
+      });
+      setAttempt(updated);
+    } catch {
+      // Tetap jaga layar terkunci walau penyimpanan lokal sementara gagal
+    }
   }, []);
 
   const finishExam = useCallback(async () => {
@@ -140,6 +151,8 @@ export default function OfflineExamRoomScreen() {
         pathname: '/exam-completed',
         params: { id: att.exam_id },
       } as unknown as Href);
+    } catch {
+      // Tetap tutup dialog agar siswa bisa mencoba selesaikan kembali
     } finally {
       setFinishing(false);
       setShowFinishDialog(false);
@@ -154,36 +167,43 @@ export default function OfflineExamRoomScreen() {
         setLoading(false);
         return;
       }
-      const [loc, qs, att] = await Promise.all([
-        examLocalRepository.getLocalExam(id),
-        examLocalRepository.getExamQuestions(id),
-        examLocalRepository.getAttemptByExamId(id),
-      ]);
-      if (!active) return;
+      try {
+        const [loc, qs, att] = await Promise.all([
+          examLocalRepository.getLocalExam(id),
+          examLocalRepository.getExamQuestions(id),
+          examLocalRepository.getAttemptByExamId(id),
+        ]);
+        if (!active) return;
 
-      if (!loc || !att || qs.length === 0) {
+        if (!loc || !att || qs.length === 0) {
+          setExam(loc);
+          setQuestions(qs);
+          setAttempt(att);
+          setLoading(false);
+          return;
+        }
+
+        const existingAnswers = await examLocalRepository.getAnswersByAttempt(att.attempt_id);
+        const map: Record<string, LocalAnswerRecord> = {};
+        for (const a of existingAnswers) map[a.question_id] = a;
+
+        const shuffledQs = shuffleQuestionsForAttempt(att.attempt_id, qs);
+
         setExam(loc);
-        setQuestions(qs);
+        setQuestions(shuffledQs);
         setAttempt(att);
-        setLoading(false);
-        return;
+        setAnswersMap(map);
+        setCurrentIdx(Math.min(shuffledQs.length - 1, Math.max(0, att.current_question_index)));
+        setRemainingSec(att.remaining_seconds);
+        if (att.status === 'SUSPENDED') {
+          setIsSuspended(true);
+          setLockReason('Ujian sedang dijeda. Minta kode 6 angka dari pengawas untuk melanjutkan.');
+        }
+      } catch {
+        // Fallback aman: biarkan layar menampilkan state soal belum tersedia
+      } finally {
+        if (active) setLoading(false);
       }
-
-      const existingAnswers = await examLocalRepository.getAnswersByAttempt(att.attempt_id);
-      const map: Record<string, LocalAnswerRecord> = {};
-      for (const a of existingAnswers) map[a.question_id] = a;
-
-      setExam(loc);
-      setQuestions(qs);
-      setAttempt(att);
-      setAnswersMap(map);
-      setCurrentIdx(Math.min(qs.length - 1, Math.max(0, att.current_question_index)));
-      setRemainingSec(att.remaining_seconds);
-      if (att.status === 'SUSPENDED') {
-        setIsSuspended(true);
-        setLockReason('Sesi ujian terkunci sebelumnya. Minta Token Sesi Kunci (6 angka) dari Pengawas/Admin.');
-      }
-      setLoading(false);
     })();
 
     proctorService.enableScreenProtection();
@@ -193,11 +213,15 @@ export default function OfflineExamRoomScreen() {
     };
   }, [id]);
 
-  // Blokir tombol Back Android selama ujian
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
-    return () => sub.remove();
-  }, []);
+  // Blokir tombol Back Android hanya selama layar ruang ujian aktif (focused)
+  useFocusEffect(
+    useCallback(() => {
+      setBackBlocked('Selesaikan ujian terlebih dahulu untuk keluar dari ruang ujian.');
+      return () => {
+        setBackBlocked(null);
+      };
+    }, []),
+  );
 
   // Countdown timer + checkpoint tiap 5 detik ke SQLite
   useEffect(() => {
@@ -235,7 +259,7 @@ export default function OfflineExamRoomScreen() {
 
     const appSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        lockSession('APP_BACKGROUNDED', 'Aplikasi berpindah ke latar belakang saat ujian berlangsung.');
+        lockSession('APP_BACKGROUNDED', 'Kamu sempat keluar dari layar ujian.');
       }
     });
 
@@ -243,7 +267,7 @@ export default function OfflineExamRoomScreen() {
       if (Platform.OS !== 'web' && !report.isOfflineReady) {
         lockSession(
           'NETWORK_RECONNECTED',
-          'Koneksi internet terdeteksi aktif kembali selama ujian berlangsung.',
+          'Koneksi internet terdeteksi menyala saat ujian berlangsung.',
         );
       }
     });
@@ -316,12 +340,13 @@ export default function OfflineExamRoomScreen() {
       examId: exam.exam_id,
       attemptId: attempt.attempt_id,
       rawToken: unlockInput,
+      studentName: studentDisplayName,
       failedAttempts: failedUnlocks,
     });
 
     if (!res.valid) {
       setFailedUnlocks((c) => c + 1);
-      setUnlockError(res.reason ?? 'Token sesi kunci (6 angka) tidak valid.');
+      setUnlockError(res.reason ?? 'Kode pembuka 6 angka belum cocok.');
       return;
     }
 
@@ -343,7 +368,7 @@ export default function OfflineExamRoomScreen() {
       <SafeAreaView style={styles.safe}>
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color="#2575FC" />
-          <Text style={styles.muted}>Memuat ruang ujian offline...</Text>
+          <Text style={styles.muted}>Menyiapkan soal ujianmu...</Text>
         </View>
       </SafeAreaView>
     );
@@ -354,8 +379,8 @@ export default function OfflineExamRoomScreen() {
       <SafeAreaView style={styles.safe}>
         <View style={styles.centerBox}>
           <Ionicons name="alert-circle-outline" size={44} color="#DC2626" />
-          <Text style={styles.emptyTitle}>Sesi ujian tidak ditemukan</Text>
-          <Text style={styles.muted}>Kembali ke daftar ujian untuk mengunduh paket soal.</Text>
+          <Text style={styles.emptyTitle}>Ujian belum siap</Text>
+          <Text style={styles.muted}>Kembali ke daftar ujian untuk menyiapkan soal terlebih dahulu.</Text>
           <View style={{ width: 220, marginTop: 18 }}>
             <GradientButton text="Kembali ke Home" onPress={() => router.replace('/home-dashboard' as Href)} />
           </View>
@@ -378,7 +403,7 @@ export default function OfflineExamRoomScreen() {
             {exam.title}
           </Text>
           <Text style={styles.saveMeta}>
-            {saveState === 'SAVING' ? 'Menyimpan...' : `Tersimpan lokal • ${lastSavedAt}`}
+            {saveState === 'SAVING' ? 'Menyimpan jawaban...' : `Jawaban aman tersimpan • ${lastSavedAt}`}
           </Text>
         </View>
 
@@ -446,7 +471,7 @@ export default function OfflineExamRoomScreen() {
           <View style={styles.questionCard}>
             <View style={styles.qHeadRow}>
               <View style={styles.qNumBadge}>
-                <Text style={styles.qNumText}>No. {currentQuestion.question_number}</Text>
+                <Text style={styles.qNumText}>No. {currentIdx + 1}</Text>
               </View>
               {currentAnswer?.is_doubtful === 1 ? (
                 <View style={styles.doubtBadge}>
@@ -455,40 +480,69 @@ export default function OfflineExamRoomScreen() {
               ) : null}
             </View>
 
-            <Text style={[styles.questionText, { fontSize, lineHeight: fontSize * 1.55 }]}>
-              {currentQuestion.question_text}
-            </Text>
+            {currentQuestion.question_image ? (
+              <Pressable
+                onPress={() => setZoomImageUri(currentQuestion.question_image ?? null)}
+                style={styles.questionImgWrap}
+              >
+                <Image
+                  source={{ uri: currentQuestion.question_image }}
+                  style={styles.questionImg}
+                  resizeMode="contain"
+                />
+                <View style={styles.zoomHintPill}>
+                  <Ionicons name="expand-outline" size={12} color="#FFFFFF" />
+                  <Text style={styles.zoomHintText}>Perbesar</Text>
+                </View>
+              </Pressable>
+            ) : null}
+
+            {currentQuestion.question_text.trim().length > 0 ? (
+              <Text style={[styles.questionText, { fontSize, lineHeight: fontSize * 1.55 }]}>
+                {currentQuestion.question_text}
+              </Text>
+            ) : null}
 
             <View style={styles.optionsList}>
-              {OPTIONS.map((opt) => {
-                const label =
-                  opt === 'A'
-                    ? currentQuestion.option_a
-                    : opt === 'B'
-                      ? currentQuestion.option_b
-                      : opt === 'C'
-                        ? currentQuestion.option_c
-                        : currentQuestion.option_d;
-                const selected = currentAnswer?.selected_option === opt;
+              {getShuffledOptionsForQuestion(attempt.attempt_id, currentQuestion).map((opt) => {
+                const selected = currentAnswer?.selected_option === opt.canonicalKey;
 
                 return (
                   <Pressable
-                    key={opt}
-                    onPress={() => handleSelectOption(opt)}
+                    key={opt.canonicalKey}
+                    onPress={() => handleSelectOption(opt.canonicalKey)}
                     style={[styles.optionCard, selected && styles.optionCardSelected]}
                   >
                     <View style={[styles.optCircle, selected && styles.optCircleSelected]}>
-                      <Text style={[styles.optLetter, selected && { color: '#FFFFFF' }]}>{opt}</Text>
+                      <Text style={[styles.optLetter, selected && { color: '#FFFFFF' }]}>
+                        {opt.displayLabel}
+                      </Text>
                     </View>
-                    <Text
-                      style={[
-                        styles.optText,
-                        { fontSize: fontSize - 1 },
-                        selected && { color: '#0F172A', fontWeight: '700' },
-                      ]}
-                    >
-                      {label}
-                    </Text>
+                    <View style={{ flex: 1, gap: 6 }}>
+                      {opt.text.trim().length > 0 ? (
+                        <Text
+                          style={[
+                            styles.optText,
+                            { fontSize: fontSize - 1 },
+                            selected && { color: '#0F172A', fontWeight: '700' },
+                          ]}
+                        >
+                          {opt.text}
+                        </Text>
+                      ) : null}
+                      {opt.image ? (
+                        <Pressable
+                          onPress={() => setZoomImageUri(opt.image ?? null)}
+                          style={styles.optImgWrap}
+                        >
+                          <Image
+                            source={{ uri: opt.image }}
+                            style={styles.optImg}
+                            resizeMode="contain"
+                          />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </Pressable>
                 );
               })}
@@ -601,7 +655,7 @@ export default function OfflineExamRoomScreen() {
                         (isAns || isDoubt) && { color: '#FFFFFF' },
                       ]}
                     >
-                      {q.question_number}
+                      {idx + 1}
                     </Text>
                   </Pressable>
                 );
@@ -610,7 +664,7 @@ export default function OfflineExamRoomScreen() {
 
             <View style={{ marginTop: 14 }}>
               <GradientButton
-                text="Kumpulkan Ujian"
+                text="Kumpulkan Jawaban"
                 onPress={() => {
                   setShowGrid(false);
                   setShowFinishDialog(true);
@@ -635,8 +689,8 @@ export default function OfflineExamRoomScreen() {
             </View>
             <Text style={styles.confirmTitle}>Selesaikan Ujian?</Text>
             <Text style={styles.confirmDesc}>
-              Terjawab {answeredCount} dari {questions.length} soal
-              {doubtfulCount > 0 ? ` (${doubtfulCount} ditandai Ragu-Ragu)` : ''}. Jawaban akan dikunci di perangkat untuk dikirim saat online.
+              Kamu sudah menjawab {answeredCount} dari {questions.length} soal
+              {doubtfulCount > 0 ? ` (${doubtfulCount} masih ragu-ragu)` : ''}. Jawabanmu akan disimpan aman untuk segera dikirim saat internet menyala.
             </Text>
             <View style={styles.confirmBtns}>
               <Pressable style={styles.cancelBtn} onPress={() => setShowFinishDialog(false)}>
@@ -654,6 +708,30 @@ export default function OfflineExamRoomScreen() {
         </View>
       </Modal>
 
+      {/* Modal Perbesar Gambar Soal / Opsi */}
+      <Modal
+        visible={Boolean(zoomImageUri)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setZoomImageUri(null)}
+      >
+        <Pressable style={styles.zoomBackdrop} onPress={() => setZoomImageUri(null)}>
+          <View style={styles.zoomCard}>
+            {zoomImageUri ? (
+              <Image
+                source={{ uri: zoomImageUri }}
+                style={styles.zoomImg}
+                resizeMode="contain"
+              />
+            ) : null}
+            <Pressable onPress={() => setZoomImageUri(null)} style={styles.zoomCloseBtn}>
+              <Ionicons name="close" size={18} color="#FFFFFF" />
+              <Text style={styles.zoomCloseText}>Tutup</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+
       {/* Overlay Proctoring Lock (Blur + Token Sesi Kunci 6 Angka) */}
       {isSuspended ? (
         <View style={StyleSheet.absoluteFill}>
@@ -668,11 +746,18 @@ export default function OfflineExamRoomScreen() {
               <View style={styles.lockIcon}>
                 <Ionicons name="lock-closed" size={30} color="#DC2626" />
               </View>
-              <Text style={styles.lockTitle}>Sesi Ujian Terkunci</Text>
+              <Text style={styles.lockTitle}>Ujian Dijeda</Text>
               <Text style={styles.lockDesc}>{lockReason}</Text>
 
+              <View style={styles.studentNamePill}>
+                <Ionicons name="person-outline" size={14} color="#1D4ED8" />
+                <Text style={styles.studentNamePillText} numberOfLines={1}>
+                  Peserta: {studentDisplayName}
+                </Text>
+              </View>
+
               <Text style={styles.lockLabel}>
-                Masukkan Token Sesi Kunci (6 angka) dari Pengawas / Admin:
+                Minta kode pembuka 6 angka hari ini untuk namamu ke pengawas (berlaku 24 jam, berganti besok):
               </Text>
 
               <View style={{ width: '100%', marginTop: 12 }}>
@@ -692,12 +777,12 @@ export default function OfflineExamRoomScreen() {
               {unlockError ? <Text style={styles.lockErr}>{unlockError}</Text> : null}
 
               <Text style={styles.attemptMeta}>
-                Percobaan tersisa: {Math.max(0, MAX_UNLOCK_ATTEMPTS - failedUnlocks)} / {MAX_UNLOCK_ATTEMPTS}
+                Kode ini berlaku sepanjang hari ini dan otomatis berganti besok
               </Text>
 
               <View style={{ width: '100%', marginTop: 16 }}>
                 <GradientButton
-                  text="Buka Kunci Sesi"
+                  text="Lanjutkan Ujian"
                   onPress={handleUnlockSession}
                 />
               </View>
@@ -977,7 +1062,71 @@ const styles = StyleSheet.create({
   },
   lockTitle: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
   lockDesc: { fontSize: 13, color: '#64748B', textAlign: 'center', lineHeight: 19, marginTop: 6 },
-  lockLabel: { fontSize: 12, fontWeight: '700', color: '#0F172A', marginTop: 16, textAlign: 'center' },
+  studentNamePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    marginTop: 12,
+    maxWidth: '100%',
+  },
+  studentNamePillText: { fontSize: 12, fontWeight: '800', color: '#1D4ED8' },
+  lockLabel: { fontSize: 12, fontWeight: '700', color: '#0F172A', marginTop: 14, textAlign: 'center', lineHeight: 18 },
   lockErr: { fontSize: 12, color: '#DC2626', fontWeight: '600', textAlign: 'center', marginTop: 10 },
-  attemptMeta: { fontSize: 11, color: '#94A3B8', marginTop: 10 },
+  attemptMeta: { fontSize: 11, color: '#64748B', marginTop: 10, textAlign: 'center' },
+  questionImgWrap: {
+    position: 'relative',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 8,
+    marginBottom: 14,
+  },
+  questionImg: { width: '100%', height: 190, borderRadius: 10 },
+  zoomHintPill: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  zoomHintText: { fontSize: 10, fontWeight: '700', color: '#FFFFFF' },
+  optImgWrap: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 4,
+  },
+  optImg: { width: '100%', height: 110, borderRadius: 7 },
+  zoomBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 18,
+  },
+  zoomCard: { width: '100%', alignItems: 'center', gap: 14 },
+  zoomImg: { width: '100%', height: 380, borderRadius: 14 },
+  zoomCloseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  zoomCloseText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
 });

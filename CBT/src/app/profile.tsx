@@ -20,7 +20,7 @@ import { router, useFocusEffect } from 'expo-router';
 import type { Href } from 'expo-router';
 
 import { useAuth } from '@/context/auth-context';
-import { ROLE_HOME, ROLE_LABEL } from '@/constants/roles';
+import { ROLE_LABEL } from '@/constants/roles';
 import { konfirmasiHapus } from '@/lib/dialog';
 import { avatarService } from '@/services/avatarService';
 import { examEngineService } from '@/services/examEngineService';
@@ -51,8 +51,7 @@ function inisial(nama: string): string {
 }
 
 export default function ProfilScreen() {
-  const { user, logout } = useAuth();
-  const isSiswa = !user || user.role === 'siswa';
+  const { user, logout, linkGoogleForCurrentUser } = useAuth();
 
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
@@ -65,6 +64,12 @@ export default function ProfilScreen() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwError, setPwError] = useState('');
   const [savingPw, setSavingPw] = useState(false);
+
+  // Modal Tautkan Akun Google
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkPassword, setLinkPassword] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
 
   // Modal Info Aplikasi
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -109,19 +114,21 @@ export default function ProfilScreen() {
     setBanner({ tone: 'ok', text: 'Foto profil dihapus.' });
   };
 
+  const needsOldPassword = user?.role === 'siswa' || !user?.email;
+
   const handleChangePassword = async () => {
     if (!user) return;
     setPwError('');
-    if (user.role === 'siswa' && !oldPassword) {
-      setPwError('Password lama wajib diisi.');
+    if (needsOldPassword && !oldPassword) {
+      setPwError('Masukkan kata sandi lamamu dulu ya.');
       return;
     }
     if (newPassword.length < 6) {
-      setPwError('Password baru minimal 6 karakter.');
+      setPwError('Kata sandi baru minimal 6 karakter.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPwError('Konfirmasi password tidak cocok.');
+      setPwError('Konfirmasi kata sandi baru belum cocok.');
       return;
     }
 
@@ -144,9 +151,33 @@ export default function ProfilScreen() {
     }
   };
 
+  const handleLinkGoogle = async () => {
+    if (!user || linkingGoogle) return;
+    setLinkError('');
+    if (!linkPassword) {
+      setLinkError('Masukkan kata sandi akunmu dulu untuk konfirmasi ya.');
+      return;
+    }
+
+    setLinkingGoogle(true);
+    try {
+      const updated = await linkGoogleForCurrentUser(linkPassword);
+      setLinkPassword('');
+      setShowLinkModal(false);
+      setBanner({
+        tone: 'ok',
+        text: `Akun Google ${updated.email ?? ''} berhasil ditautkan! Mulai sekarang kamu juga bisa masuk pakai Google.`,
+      });
+    } catch (e) {
+      setLinkError(e instanceof Error ? e.message : 'Gagal menautkan akun Google.');
+    } finally {
+      setLinkingGoogle(false);
+    }
+  };
+
   const handleLogout = () => {
     konfirmasiHapus(
-      'Logout',
+      'Keluar Akun',
       'Apakah kamu yakin ingin keluar dari aplikasi?',
       async () => {
         await logout();
@@ -175,20 +206,9 @@ export default function ProfilScreen() {
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
       <ScrollView
-        contentContainerStyle={[styles.container, isSiswa && { paddingBottom: 112 }]}
+        contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {!isSiswa && user ? (
-          <Pressable
-            onPress={() => router.replace(ROLE_HOME[user.role])}
-            style={styles.backRow}
-            hitSlop={10}
-          >
-            <Ionicons name="arrow-back" size={22} color={COLORS.ink} />
-            <Text style={styles.backText}>Kembali ke Dashboard</Text>
-          </Pressable>
-        ) : null}
-
         <Text style={styles.title}>Profil</Text>
         <Text style={styles.subtitle}>
           {user ? `Akun ${ROLE_LABEL[user.role]} • Kelola identitas & keamanan` : 'Identitas akun CBT'}
@@ -286,15 +306,52 @@ export default function ProfilScreen() {
               <Ionicons name="lock-closed-outline" size={20} color={COLORS.blue} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.menuTitle}>Ubah Password</Text>
+              <Text style={styles.menuTitle}>Ubah Kata Sandi</Text>
               <Text style={styles.menuSub}>
-                {user?.role === 'siswa'
-                  ? 'Ganti password login NISN secara berkala'
-                  : 'Atur atau perbarui password akun Supabase Auth'}
+                Ganti kata sandi secara berkala agar akunmu tetap aman
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
           </TouchableOpacity>
+
+          <View style={styles.divider} />
+
+          {/* Status & Tautan Akun Google */}
+          {user?.email ? (
+            <View style={styles.menuRow}>
+              <View style={[styles.menuIcon, { backgroundColor: '#E8FBEF' }]}>
+                <Ionicons name="logo-google" size={20} color={COLORS.green} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.menuTitle}>Akun Google Tertaut</Text>
+                <Text style={styles.menuSub} numberOfLines={1}>
+                  {user.email}
+                </Text>
+              </View>
+              <Ionicons name="checkmark-circle" size={20} color={COLORS.green} />
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.menuRow}
+              activeOpacity={0.75}
+              onPress={() => {
+                setLinkPassword('');
+                setLinkError('');
+                setShowLinkModal(true);
+              }}
+            >
+              <View style={styles.menuIcon}>
+                <Ionicons name="logo-google" size={20} color={COLORS.blue} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.menuTitle}>Tautkan Akun Google</Text>
+                <Text style={styles.menuSub}>
+                  Hubungkan akun Google agar kamu bisa masuk lebih cepat
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+            </TouchableOpacity>
+          )}
 
           {user?.role === 'guru' ? (
             <>
@@ -309,7 +366,7 @@ export default function ProfilScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.menuTitle}>Verifikasi Wajah Pengawas</Text>
-                  <Text style={styles.menuSub}>Kelola biometrik AI on-device lokal</Text>
+                  <Text style={styles.menuSub}>Kelola data wajah pengawas di HP ini</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
               </TouchableOpacity>
@@ -327,9 +384,9 @@ export default function ProfilScreen() {
               <Ionicons name="information-circle-outline" size={20} color={COLORS.blue} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.menuTitle}>Informasi Aplikasi</Text>
+              <Text style={styles.menuTitle}>Tentang Aplikasi</Text>
               <Text style={styles.menuSub}>
-                Versi {Constants.expoConfig?.version ?? '1.0.0'} • CBT Offline-First
+                Versi {Constants.expoConfig?.version ?? '1.0.0'} • Ujian Lancar Tanpa Internet
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
@@ -353,7 +410,7 @@ export default function ProfilScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Foto Profil</Text>
-            <Text style={styles.modalSub}>Foto disimpan secara lokal di perangkat Anda.</Text>
+            <Text style={styles.modalSub}>Fotomu tersimpan dengan aman di HP ini.</Text>
 
             {pickingAvatar ? (
               <ActivityIndicator color={COLORS.blue} style={{ marginVertical: 20 }} />
@@ -396,22 +453,22 @@ export default function ProfilScreen() {
         >
           <View style={styles.modalCard}>
             <View style={styles.rowBetween}>
-              <Text style={styles.modalTitle}>Ubah Password</Text>
+              <Text style={styles.modalTitle}>Ubah Kata Sandi</Text>
               <Pressable onPress={() => setShowPwModal(false)} hitSlop={10}>
                 <Ionicons name="close" size={22} color={COLORS.mute} />
               </Pressable>
             </View>
             <Text style={styles.modalSub}>
-              {user?.role === 'siswa'
-                ? 'Masukkan password lama dan password baru (minimal 6 karakter).'
-                : 'Masukkan password baru untuk akun Anda (minimal 6 karakter).'}
+              {needsOldPassword
+                ? 'Masukkan kata sandi lama dan kata sandi baru (minimal 6 karakter).'
+                : 'Masukkan kata sandi baru untuk akunmu (minimal 6 karakter).'}
             </Text>
 
             <View style={{ width: '100%', marginTop: 14 }}>
-              {user?.role === 'siswa' ? (
+              {needsOldPassword ? (
                 <InputField
-                  label="Password Lama"
-                  placeholder="Masukkan password saat ini"
+                  label="Kata Sandi Lama"
+                  placeholder="Masukkan kata sandi saat ini"
                   isPassword
                   value={oldPassword}
                   onChangeText={(v) => {
@@ -421,7 +478,7 @@ export default function ProfilScreen() {
                 />
               ) : null}
               <InputField
-                label="Password Baru"
+                label="Kata Sandi Baru"
                 placeholder="Minimal 6 karakter"
                 isPassword
                 value={newPassword}
@@ -431,8 +488,8 @@ export default function ProfilScreen() {
                 }}
               />
               <InputField
-                label="Konfirmasi Password Baru"
-                placeholder="Ulangi password baru"
+                label="Ulangi Kata Sandi Baru"
+                placeholder="Ketik ulang kata sandi baru"
                 isPassword
                 value={confirmPassword}
                 onChangeText={(v) => {
@@ -445,8 +502,54 @@ export default function ProfilScreen() {
 
             <View style={{ width: '100%', marginTop: 10 }}>
               <GradientButton
-                text={savingPw ? 'Menyimpan...' : 'Simpan Password Baru'}
+                text={savingPw ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
                 onPress={handleChangePassword}
+              />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Modal Tautkan Akun Google */}
+      <Modal
+        visible={showLinkModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowLinkModal(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.modalTitle}>Tautkan Akun Google</Text>
+              <Pressable onPress={() => setShowLinkModal(false)} hitSlop={10}>
+                <Ionicons name="close" size={22} color={COLORS.mute} />
+              </Pressable>
+            </View>
+            <Text style={styles.modalSub}>
+              Masukkan kata sandi akunmu dulu untuk memastikan ini benar kamu, lalu pilih akun Google yang ingin ditautkan.
+            </Text>
+
+            <View style={{ width: '100%', marginTop: 14 }}>
+              <InputField
+                label="Kata Sandi Akun"
+                placeholder="Masukkan kata sandi saat ini"
+                isPassword
+                value={linkPassword}
+                onChangeText={(v) => {
+                  setLinkPassword(v);
+                  setLinkError('');
+                }}
+                error={linkError}
+              />
+            </View>
+
+            <View style={{ width: '100%', marginTop: 10 }}>
+              <GradientButton
+                text={linkingGoogle ? 'Menghubungkan Google...' : 'Pilih Akun Google'}
+                onPress={handleLinkGoogle}
               />
             </View>
           </View>
@@ -462,14 +565,13 @@ export default function ProfilScreen() {
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Informasi Aplikasi CBT</Text>
+            <Text style={styles.modalTitle}>Tentang Aplikasi</Text>
             <Text style={styles.infoBody}>
-              • Versi: {Constants.expoConfig?.version ?? '1.0.0'}{'\n'}
-              • Mode Ujian: Offline-First (SQLite + SHA-256){'\n'}
-              • Token Soal: 6 kode huruf kapital & QR Code{'\n'}
-              • Token Sesi Kunci: 6 digit angka (sekali pakai){'\n'}
-              • Verifikasi Pengawas: AI On-Device 100% lokal{'\n'}
-              • Autentikasi: NISN/Password (Siswa) & Google OAuth (Guru/Admin)
+              • Versi {Constants.expoConfig?.version ?? '1.0.0'}{'\n'}
+              • Ujian tetap lancar dikerjakan meski tanpa internet{'\n'}
+              • Masuk ruang ujian praktis dengan 6 kode atau scan QR Code{'\n'}
+              • Bantuan pengawas cepat memakai kode pembuka 6 angka{'\n'}
+              • Verifikasi wajah pengawas langsung di HP, foto tetap terjaga privasinya
             </Text>
             <View style={{ width: '100%', marginTop: 16 }}>
               <GradientButton text="Mengerti" onPress={() => setShowInfoModal(false)} />
@@ -483,7 +585,7 @@ export default function ProfilScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.background },
-  container: { paddingHorizontal: 22, paddingTop: 18, paddingBottom: 48 },
+  container: { paddingHorizontal: 22, paddingTop: 18, paddingBottom: 112 },
   backRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },
   backText: { fontSize: 15, fontWeight: '600', color: COLORS.ink, marginLeft: 8 },
   title: { fontSize: 28, fontWeight: '800', color: COLORS.ink },

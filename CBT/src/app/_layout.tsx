@@ -1,8 +1,12 @@
 import React, { useEffect } from 'react';
+import { View } from 'react-native';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import type { Href } from 'expo-router';
 
-import { BottomNav, NAV_ITEMS } from '@/components/bottom-nav';
+import { AdminImpersonationBanner } from '@/components/AdminImpersonationBanner';
+import { AppBackGuard } from '@/components/AppBackGuard';
+import { AppErrorBoundary } from '@/components/AppErrorBoundary';
+import { BottomNav, getNavItemsForRole } from '@/components/bottom-nav';
 import { AuthProvider, useAuth } from '@/context/auth-context';
 import { initLocalDatabase } from '@/database/sqlite';
 import { debugLog } from '@/lib/debug';
@@ -31,17 +35,17 @@ function TabBar({ state }: TabBarProps) {
   const router = useRouter();
   const { user } = useAuth();
   const currentRoute = state.routes[state.index]?.name;
-  const current = NAV_ITEMS.find((i) => i.route === currentRoute);
+  const items = getNavItemsForRole(user?.role);
+  const current = items.find((i) => i.route === currentRoute);
 
-  if (!current) return null;
-  // Guru dan Admin yang membuka halaman /profile tidak perlu melihat bottom-nav siswa
-  if (user && user.role !== 'siswa') return null;
+  if (!current || !user) return null;
 
   return (
     <BottomNav
+      items={items}
       active={current.key}
       onChange={(key) => {
-        const item = NAV_ITEMS.find((i) => i.key === key);
+        const item = items.find((i) => i.key === key);
         if (!item) return;
 
         router.navigate(`/${item.route}` as Href);
@@ -52,17 +56,21 @@ function TabBar({ state }: TabBarProps) {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <RouteLogger />
-      <Tabs
-        tabBar={(props) => <TabBar {...props} />}
-        screenOptions={{ headerShown: false }}
-        backBehavior="none"
-      >
+    <AppErrorBoundary>
+      <AuthProvider>
+        <RouteLogger />
+        <View style={{ flex: 1 }}>
+          <AdminImpersonationBanner />
+          <Tabs
+            tabBar={(props) => <TabBar {...props} />}
+            screenOptions={{ headerShown: false }}
+            backBehavior="none"
+          >
         {/* Alur masuk */}
         <Tabs.Screen name="index" />
         <Tabs.Screen name="splash" />
         <Tabs.Screen name="login" />
+        <Tabs.Screen name="google-register" options={{ href: null }} />
         <Tabs.Screen name="verification" />
         <Tabs.Screen name="login-error" />
 
@@ -94,6 +102,7 @@ export default function RootLayout() {
         {/* Dashboard & Fitur Admin */}
         <Tabs.Screen name="dashboard-admin" options={{ href: null }} />
         <Tabs.Screen name="kelola-akun" options={{ href: null }} />
+        <Tabs.Screen name="persetujuan-akun" options={{ href: null }} />
         <Tabs.Screen name="kelola-ujian" options={{ href: null }} />
         <Tabs.Screen name="kelas-mapel" options={{ href: null }} />
         <Tabs.Screen name="token-kunci" options={{ href: null }} />
@@ -103,7 +112,10 @@ export default function RootLayout() {
         {/* Legacy / non-tab routes */}
         <Tabs.Screen name="statistik" options={{ href: null }} />
         <Tabs.Screen name="explore" options={{ href: null }} />
-      </Tabs>
-    </AuthProvider>
+        </Tabs>
+      </View>
+      <AppBackGuard />
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

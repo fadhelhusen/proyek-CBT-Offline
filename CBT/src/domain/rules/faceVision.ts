@@ -349,7 +349,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: false,
-      reason: 'Resolusi frame kamera terlalu kecil atau tidak valid.',
+      reason: 'Gambar kamera belum jelas. Coba ulangi sebentar lagi.',
       brightnessScore: 0,
       contrastScore: 0,
       sharpnessScore: 0,
@@ -446,7 +446,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: false,
-      reason: 'Frame terlalu gelap atau lensa tertutup. Pindah ke tempat lebih terang.',
+      reason: 'Cahaya terlalu gelap. Pindah ke tempat yang lebih terang ya.',
       brightnessScore,
       contrastScore,
       sharpnessScore: sharpnessNorm,
@@ -460,7 +460,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: false,
-      reason: 'Pencahayaan terlalu silau (overexposed). Hindari lampu langsung ke kamera.',
+      reason: 'Cahaya terlalu silau. Hindari menghadap langsung ke lampu atau matahari.',
       brightnessScore,
       contrastScore,
       sharpnessScore: sharpnessNorm,
@@ -474,7 +474,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: false,
-      reason: 'Kamera mengarah ke bidang polos/tertutup. Hadapkan wajah ke bingkai oval.',
+      reason: 'Wajah belum terlihat. Pastikan kamera tidak tertutup dan arahkan ke wajahmu.',
       brightnessScore,
       contrastScore,
       sharpnessScore: sharpnessNorm,
@@ -488,7 +488,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: false,
-      reason: 'Wajah tidak terdeteksi di kamera. Posisikan wajah jelas di dalam bingkai oval.',
+      reason: 'Wajah belum terlihat jelas. Posisikan wajahmu tepat di tengah bingkai.',
       brightnessScore,
       contrastScore,
       sharpnessScore: sharpnessNorm,
@@ -502,7 +502,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: true,
-      reason: 'Gambar terlalu buram. Tahan perangkat diam sebentar lalu ulangi.',
+      reason: 'Gambar agak buram. Pegang HP dengan stabil sebentar lalu ulangi.',
       brightnessScore,
       contrastScore,
       sharpnessScore: sharpnessNorm,
@@ -516,7 +516,7 @@ export function analyzeFacePixels(image: RgbaImage): FacePixelAnalysis {
     return {
       valid: false,
       faceDetected: false,
-      reason: 'Posisi wajah terlalu miring. Hadapkan wajah lurus menghadap kamera.',
+      reason: 'Posisi wajah agak miring. Hadapkan wajah lurus ke kamera ya.',
       brightnessScore,
       contrastScore,
       sharpnessScore: sharpnessNorm,
@@ -581,12 +581,12 @@ export function extractAlignmentTolerantEmbeddings(
 
 export function buildCentroidEmbedding(samples: number[][]): number[] {
   if (samples.length === 0) {
-    throw new Error('Minimal 1 sampel embedding wajah diperlukan.');
+    throw new Error('Ambil minimal 1 foto wajah terlebih dahulu.');
   }
   const dim = samples[0].length;
   const acc = new Array<number>(dim).fill(0);
   for (const s of samples) {
-    if (s.length !== dim) throw new Error('Dimensi sampel wajah tidak konsisten.');
+    if (s.length !== dim) throw new Error('Foto wajah tidak dapat diproses. Silakan coba lagi.');
     for (let i = 0; i < dim; i++) acc[i] += s[i];
   }
   return l2Normalize(acc.map((v) => v / samples.length));

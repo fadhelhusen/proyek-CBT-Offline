@@ -12,13 +12,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import type { Href } from 'expo-router';
 
 import { GradientButton } from '@/components/GradientButton';
 import { useAuth } from '@/context/auth-context';
 import { konfirmasiHapus } from '@/lib/dialog';
 import {
+  EXAM_PROCTOR_TEMPLATE_ID,
   faceAiService,
   type CapturedFrameInput,
   type FaceVerificationOutcome,
@@ -52,7 +53,7 @@ async function safeTakeFrame(cam: CameraView): Promise<CapturedFrameInput> {
   }
   throw lastErr instanceof Error
     ? lastErr
-    : new Error('Kamera gagal mengambil frame. Tunggu sebentar lalu coba lagi.');
+    : new Error('Kamera belum berhasil mengambil gambar. Tunggu sebentar lalu coba lagi ya.');
 }
 
 /**
@@ -60,6 +61,11 @@ async function safeTakeFrame(cam: CameraView): Promise<CapturedFrameInput> {
  */
 export default function VerifikasiWajahPengawasScreen() {
   const { user } = useAuth();
+  const params = useLocalSearchParams<{ examId?: string; examTitle?: string }>();
+  const examId = params.examId ?? '';
+  const examTitle = params.examTitle ?? '';
+  const isExamFlow = Boolean(examId);
+  const templateOwnerId = isExamFlow ? EXAM_PROCTOR_TEMPLATE_ID : (user?.id ?? '');
   const userId = user?.id ?? '';
 
   const [permission, requestPermission] = useCameraPermissions();
@@ -87,23 +93,27 @@ export default function VerifikasiWajahPengawasScreen() {
   const modelStatus = faceAiService.getModelStatus();
 
   const loadState = useCallback(async () => {
-    if (!userId) return;
+    if (!templateOwnerId) return;
     const [tpl, ver] = await Promise.all([
-      faceAiService.getLocalTemplate(userId),
-      faceAiService.getProctorVerificationStatus(userId),
+      faceAiService.getLocalTemplate(templateOwnerId),
+      isExamFlow
+        ? faceAiService.getExamProctorFaceStatus(examId)
+        : faceAiService.getProctorVerificationStatus(userId),
     ]);
     setHasTemplate(tpl !== null);
     setTemplateInfo(tpl ? { enrolledAt: tpl.enrolledAt, sampleCount: tpl.sampleCount } : {});
     setVerifiedInfo(ver);
-  }, [userId]);
+  }, [templateOwnerId, isExamFlow, examId, userId]);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      if (!userId) return;
+      if (!templateOwnerId) return;
       const [tpl, ver] = await Promise.all([
-        faceAiService.getLocalTemplate(userId),
-        faceAiService.getProctorVerificationStatus(userId),
+        faceAiService.getLocalTemplate(templateOwnerId),
+        isExamFlow
+          ? faceAiService.getExamProctorFaceStatus(examId)
+          : faceAiService.getProctorVerificationStatus(userId),
       ]);
       if (!active) return;
       setHasTemplate(tpl !== null);
@@ -113,7 +123,7 @@ export default function VerifikasiWajahPengawasScreen() {
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [templateOwnerId, isExamFlow, examId, userId]);
 
   useEffect(() => {
     if (mode === 'IDLE') return;
@@ -126,13 +136,13 @@ export default function VerifikasiWajahPengawasScreen() {
     setLastOutcome(null);
     setDetectedBox(null);
     if (nextMode === 'ENROLL' && !consent) {
-      setErrorMsg('Centang persetujuan pemrosesan biometrik lokal terlebih dahulu.');
+      setErrorMsg('Centang persetujuan terlebih dahulu ya.');
       return;
     }
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
-        setErrorMsg('Izin kamera ditolak. Aktifkan izin kamera pada perangkat.');
+        setErrorMsg('Izinkan akses kamera di pengaturan HP agar verifikasi wajah bisa berjalan.');
         return;
       }
     }
@@ -156,26 +166,26 @@ export default function VerifikasiWajahPengawasScreen() {
       const frames: CapturedFrameInput[] = [];
       for (let i = 0; i < REQUIRED_SAMPLES; i++) {
         setSampleStep(i + 1);
-        setStatusText(`Mengambil sampel wajah ${i + 1}/${REQUIRED_SAMPLES}...`);
+        setStatusText(`Mengambil foto wajah (${i + 1}/${REQUIRED_SAMPLES})...`);
         const frame = await safeTakeFrame(cameraRef.current);
         const check = await faceAiService.inspectLiveFrame(frame);
         setDetectedBox(check.faceBox);
         if (!check.valid) {
-          throw new Error(check.reason ?? `Sampel #${i + 1} gagal validasi wajah.`);
+          throw new Error(check.reason ?? 'Wajah belum terlihat jelas. Coba arahkan wajah lurus ke kamera.');
         }
         frames.push(frame);
         if (i < REQUIRED_SAMPLES - 1) await waitMs(350);
       }
 
-      setStatusText('Menyimpan template Int8 terenkripsi di Keystore perangkat...');
+      setStatusText('Menyimpan data wajah dengan aman di HP...');
       await faceAiService.enrollProctorFace({
-        userId,
+        userId: templateOwnerId,
         consent: true,
         frames,
       });
 
       setMode('IDLE');
-      setStatusText('Pendaftaran wajah pengawas berhasil! Lanjutkan ke Verifikasi Wajah.');
+      setStatusText('Wajah berhasil didaftarkan! Sekarang kamu bisa melakukan verifikasi wajah.');
       await loadState();
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Gagal mendaftarkan wajah pengawas.');
@@ -185,7 +195,7 @@ export default function VerifikasiWajahPengawasScreen() {
   };
 
   const handleRunVerify = async () => {
-    if (!userId) return;
+    if (!templateOwnerId) return;
     setBusy(true);
     setErrorMsg('');
     setLastOutcome(null);
@@ -196,30 +206,41 @@ export default function VerifikasiWajahPengawasScreen() {
         throw new Error('Kamera belum siap. Tunggu 1 detik lalu ulangi.');
       }
 
-      setStatusText('Memindai wajah pengawas (frame 1/2)...');
+      setStatusText('Memeriksa wajah pengawas...');
       const frame1 = await safeTakeFrame(cameraRef.current);
       await waitMs(450);
-      setStatusText('Memeriksa liveness wajah (frame 2/2)...');
+      setStatusText('Memastikan keaslian wajah...');
       const frame2 = await safeTakeFrame(cameraRef.current);
 
-      const outcome = await faceAiService.verifyProctorFaceOffline({
-        userId,
-        primaryFrame: frame1,
-        livenessFrame: frame2,
-      });
+      const outcome = isExamFlow
+        ? await faceAiService.verifyLiveProctorFaceForExam({
+            primaryFrame: frame1,
+            livenessFrame: frame2,
+          })
+        : await faceAiService.verifyProctorFaceOffline({
+            userId,
+            primaryFrame: frame1,
+            livenessFrame: frame2,
+          });
 
       setDetectedBox(outcome.faceBox);
       setLastOutcome(outcome);
 
       if (outcome.matched) {
-        await faceAiService.markProctorVerified(userId, outcome.similarity);
+        if (isExamFlow) {
+          await faceAiService.markExamProctorFaceVerified(examId, outcome.similarity);
+        } else {
+          await faceAiService.markProctorVerified(userId, outcome.similarity);
+        }
         setMode('IDLE');
         setStatusText(
-          `Verifikasi Berhasil! Kemiripan ${(outcome.similarity * 100).toFixed(1)}% (${outcome.latencyMs} ms).`,
+          isExamFlow
+            ? `Wajah pengawas terverifikasi (${(outcome.similarity * 100).toFixed(0)}%)! Sekarang silakan lanjut mematikan koneksi (Mode Pesawat).`
+            : `Wajah cocok! Identitas pengawas berhasil diverifikasi (${(outcome.similarity * 100).toFixed(0)}%).`,
         );
         await loadState();
       } else {
-        setErrorMsg(outcome.reason ?? 'Wajah tidak cocok dengan template terdaftar.');
+        setErrorMsg(outcome.reason ?? 'Wajah belum cocok. Coba hadapkan wajah lurus di tempat yang terang.');
       }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Gagal memverifikasi wajah.');
@@ -230,35 +251,67 @@ export default function VerifikasiWajahPengawasScreen() {
 
   const handleDeleteTemplate = () => {
     konfirmasiHapus(
-      'Reset Template Wajah',
-      'Hapus template wajah lokal di perangkat ini? Anda perlu mendaftar ulang sebelum verifikasi.',
+      'Hapus Data Wajah',
+      'Hapus data wajah yang tersimpan di HP ini? Kamu perlu mendaftarkan wajah ulang sebelum verifikasi lagi.',
       async () => {
-        if (!userId) return;
-        await faceAiService.deleteLocalTemplate(userId);
+        if (!templateOwnerId) return;
+        await faceAiService.deleteLocalTemplate(templateOwnerId);
+        if (isExamFlow) {
+          await faceAiService.clearExamProctorFaceVerified(examId);
+        }
         setLastOutcome(null);
-        setStatusText('Template wajah lokal berhasil dihapus.');
+        setStatusText('Data wajah berhasil dihapus.');
         await loadState();
       },
       'Hapus',
     );
   };
 
+  const handleGoBack = () => {
+    if (isExamFlow) {
+      router.navigate({ pathname: '/detail-ujian', params: { id: examId } } as unknown as Href);
+    } else if (user?.role === 'admin') {
+      router.navigate('/dashboard-admin' as Href);
+    } else {
+      router.navigate('/dashboard-guru' as Href);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <Pressable
-          onPress={() => router.replace('/dashboard-guru' as Href)}
-          style={styles.backRow}
-          hitSlop={10}
-        >
+        <Pressable onPress={handleGoBack} style={styles.backRow} hitSlop={10}>
           <Ionicons name="arrow-back" size={22} color="#0F172A" />
-          <Text style={styles.backText}>Dashboard Guru</Text>
+          <Text style={styles.backText}>{isExamFlow ? 'Detail Ujian' : 'Dashboard Guru'}</Text>
         </Pressable>
+
+        {isExamFlow ? (
+          <View style={styles.stepper}>
+            {['1. Unduh', '2. Wajah', '3. Offline', '4. Kode', '5. Ujian'].map((s, idx) => (
+              <View
+                key={s}
+                style={[
+                  styles.stepPill,
+                  idx === 1 && styles.stepPillActive,
+                  idx < 1 && styles.stepPillDone,
+                ]}
+              >
+                <Text
+                  style={[styles.stepText, (idx === 1 || idx < 1) && styles.stepTextActive]}
+                >
+                  {s}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         <Text style={styles.title}>Verifikasi Wajah Pengawas</Text>
         <Text style={styles.subtitle}>
-          AI On-Device lokal ({modelStatus.modelName}) • Foto tidak pernah dikirim ke server
+          {isExamFlow
+            ? `Sebelum mematikan koneksi internet${examTitle ? ` untuk ${examTitle}` : ''}, arahkan kamera ke wajah pengawas ruang ujian terlebih dahulu.`
+            : 'Pastikan identitas pengawas langsung di HP kamu — privasi terjaga karena foto tidak pernah dikirim ke mana pun'}
         </Text>
 
         {/* Status Card */}
@@ -277,26 +330,25 @@ export default function VerifikasiWajahPengawasScreen() {
                   { color: verifiedInfo.verified ? '#16A34A' : '#D97706' },
                 ]}
               >
-                {verifiedInfo.verified ? 'Terverifikasi' : 'Belum Verifikasi'}
+                {verifiedInfo.verified ? 'Sudah Terverifikasi' : 'Belum Verifikasi'}
               </Text>
             </View>
           </View>
 
           <Text style={styles.infoLine}>
-            Template Lokal:{' '}
+            Data Wajah di HP:{' '}
             <Text style={styles.bold}>
               {hasTemplate
-                ? `Terdaftar (${templateInfo.sampleCount ?? 3} sampel)`
+                ? `Sudah terdaftar (${templateInfo.sampleCount ?? 3} foto)`
                 : 'Belum terdaftar'}
             </Text>
           </Text>
 
           {verifiedInfo.verified && verifiedInfo.verifiedAt ? (
             <Text style={styles.infoLine}>
-              Terakhir diverifikasi:{' '}
+              Terverifikasi pukul:{' '}
               <Text style={styles.bold}>
-                {new Date(verifiedInfo.verifiedAt).toLocaleTimeString('id-ID')} (
-                {((verifiedInfo.similarity ?? 0) * 100).toFixed(1)}%)
+                {new Date(verifiedInfo.verifiedAt).toLocaleTimeString('id-ID')}
               </Text>
             </Text>
           ) : null}
@@ -328,7 +380,7 @@ export default function VerifikasiWajahPengawasScreen() {
               <Text style={styles.cardTitle}>
                 {mode === 'ENROLL'
                   ? `Pendaftaran Wajah (${sampleStep}/${REQUIRED_SAMPLES})`
-                  : 'Verifikasi Wajah Live'}
+                  : 'Cek Wajah Pengawas'}
               </Text>
               <Pressable
                 onPress={() => {
@@ -374,12 +426,12 @@ export default function VerifikasiWajahPengawasScreen() {
               {busy ? (
                 <View style={styles.busyBtn}>
                   <ActivityIndicator color="#FFFFFF" />
-                  <Text style={styles.busyText}>{statusText || 'Memproses AI On-Device...'}</Text>
+                  <Text style={styles.busyText}>{statusText || 'Sedang memeriksa wajah...'}</Text>
                 </View>
               ) : (
                 <View style={!cameraReady ? { opacity: 0.5 } : undefined}>
                   <GradientButton
-                    text={mode === 'ENROLL' ? 'Ambil 3 Sampel Wajah' : 'Mulai Verifikasi Wajah'}
+                    text={mode === 'ENROLL' ? 'Ambil Foto Wajah' : 'Cek Wajah Sekarang'}
                     onPress={mode === 'ENROLL' ? handleRunEnroll : handleRunVerify}
                   />
                 </View>
@@ -400,11 +452,53 @@ export default function VerifikasiWajahPengawasScreen() {
         ) : (
           /* Mode Idle */
           <View style={styles.card}>
-            {!hasTemplate ? (
+            {isExamFlow ? (
               <>
-                <Text style={styles.cardTitle}>1. Daftar Wajah Pengawas</Text>
+                <Text style={styles.cardTitle}>
+                  {verifiedInfo.verified
+                    ? 'Wajah Pengawas Sudah Terverifikasi'
+                    : 'Pindai Wajah Pengawas Ruang'}
+                </Text>
                 <Text style={styles.desc}>
-                  Wajah pengawas didaftarkan sekali secara lokal (3 sampel) untuk mengaktifkan penerbitan Token Sesi Kunci (6 angka).
+                  {verifiedInfo.verified
+                    ? 'Verifikasi wajah pengawas selesai. Lanjutkan ke langkah berikutnya untuk mematikan koneksi internet (Mode Pesawat).'
+                    : 'Tunjukkan HP ini kepada pengawas ruang agar kamera dapat memverifikasi wajah pengawas sebelum kamu mematikan koneksi.'}
+                </Text>
+
+                <View style={{ marginTop: 14, gap: 10 }}>
+                  {verifiedInfo.verified ? (
+                    <GradientButton
+                      text="Lanjut Matikan Koneksi (Mode Pesawat)"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/exam-readiness',
+                          params: { id: examId },
+                        } as unknown as Href)
+                      }
+                    />
+                  ) : null}
+
+                  {verifiedInfo.verified ? (
+                    <Pressable
+                      onPress={() => openCameraFor('VERIFY')}
+                      style={styles.secondaryExamBtn}
+                    >
+                      <Ionicons name="scan-outline" size={16} color="#0F6BFF" />
+                      <Text style={styles.secondaryExamBtnText}>Verifikasi Ulang Wajah Pengawas</Text>
+                    </Pressable>
+                  ) : (
+                    <GradientButton
+                      text="Buka Kamera & Verifikasi Pengawas"
+                      onPress={() => openCameraFor('VERIFY')}
+                    />
+                  )}
+                </View>
+              </>
+            ) : !hasTemplate ? (
+              <>
+                <Text style={styles.cardTitle}>1. Daftarkan Wajah Pengawas</Text>
+                <Text style={styles.desc}>
+                  Cukup daftar sekali di HP ini agar kamu bisa melihat kode pembuka ujian (6 angka) untuk membantu siswa.
                 </Text>
 
                 <Pressable
@@ -417,7 +511,7 @@ export default function VerifikasiWajahPengawasScreen() {
                     color={consent ? '#0F6BFF' : '#94A3B8'}
                   />
                   <Text style={styles.consentText}>
-                    Saya menyetujui penyimpanan template vektor wajah terenkripsi secara lokal di perangkat ini.
+                    Saya setuju data pengenalan wajah disimpan aman hanya di HP ini.
                   </Text>
                 </Pressable>
 
@@ -430,7 +524,7 @@ export default function VerifikasiWajahPengawasScreen() {
               <>
                 <Text style={styles.cardTitle}>Verifikasi Identitas Pengawas</Text>
                 <Text style={styles.desc}>
-                  Lakukan verifikasi wajah on-device untuk mengaktifkan izin menerbitkan Token Sesi Kunci (6 angka) selama 8 jam.
+                  Cek wajahmu sebentar untuk membuka fitur pengawasan & kode pembuka ujian selama 8 jam ke depan.
                 </Text>
 
                 <View style={{ marginTop: 14, gap: 10 }}>
@@ -445,13 +539,13 @@ export default function VerifikasiWajahPengawasScreen() {
                       style={styles.goProctorBtn}
                     >
                       <Ionicons name="key-outline" size={18} color="#16A34A" />
-                      <Text style={styles.goProctorText}>Lanjut ke Pengawasan & Token Kunci ›</Text>
+                      <Text style={styles.goProctorText}>Lanjut ke Pengawasan Ujian ›</Text>
                     </Pressable>
                   ) : null}
 
                   <Pressable onPress={handleDeleteTemplate} style={styles.resetBtn}>
                     <Ionicons name="trash-outline" size={16} color="#DC2626" />
-                    <Text style={styles.resetText}>Hapus & Daftar Ulang Template Wajah</Text>
+                    <Text style={styles.resetText}>Hapus & Daftar Ulang Wajah</Text>
                   </Pressable>
                 </View>
               </>
@@ -459,24 +553,15 @@ export default function VerifikasiWajahPengawasScreen() {
           </View>
         )}
 
-        {/* Metrik hasil terakhir */}
+        {/* Ringkasan hasil terakhir */}
         {lastOutcome ? (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Detail Hasil Inferensi AI Lokal</Text>
+            <Text style={styles.cardTitle}>Hasil Pemeriksaan Terakhir</Text>
             <Text style={styles.metricLine}>
-              Skor Kemiripan: {(lastOutcome.similarity * 100).toFixed(1)}% (Threshold:{' '}
-              {(lastOutcome.threshold * 100).toFixed(0)}%)
+              Status: {lastOutcome.matched ? 'Wajah cocok dan terverifikasi' : 'Wajah belum cocok'}
             </Text>
             <Text style={styles.metricLine}>
-              Cahaya: {(lastOutcome.brightnessScore * 100).toFixed(0)}% • Ketajaman:{' '}
-              {(lastOutcome.sharpnessScore * 100).toFixed(0)}% • Simetri:{' '}
-              {(lastOutcome.symmetryScore * 100).toFixed(0)}%
-            </Text>
-            <Text style={styles.metricLine}>
-              Latensi: {lastOutcome.latencyMs} ms
-              {lastOutcome.livenessDelta !== undefined
-                ? ` • Delta Liveness: ${lastOutcome.livenessDelta}`
-                : ''}
+              Tingkat kecocokan: {(lastOutcome.similarity * 100).toFixed(0)}%
             </Text>
           </View>
         ) : null}
@@ -490,6 +575,30 @@ const styles = StyleSheet.create({
   scroll: { padding: 22, paddingBottom: 48 },
   backRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },
   backText: { fontSize: 15, fontWeight: '600', color: '#0F172A', marginLeft: 8 },
+  stepper: { flexDirection: 'row', gap: 5, marginBottom: 14 },
+  stepPill: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#E2EEFF',
+    alignItems: 'center',
+  },
+  stepPillActive: { backgroundColor: '#2575FC' },
+  stepPillDone: { backgroundColor: '#16A34A' },
+  stepText: { fontSize: 10, fontWeight: '700', color: '#64748B' },
+  stepTextActive: { color: '#FFFFFF' },
+  secondaryExamBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  secondaryExamBtnText: { fontSize: 13, fontWeight: '700', color: '#0F6BFF' },
   title: { fontSize: 26, fontWeight: '800', color: '#0F172A' },
   subtitle: { fontSize: 13, color: '#64748B', marginTop: 4, marginBottom: 18 },
   card: {

@@ -10,6 +10,9 @@ import {
   validateExamAccessTokenFormat,
 } from '@/domain/validators';
 import { proctorService } from '@/services/proctorService';
+import { faceAiService } from '@/services/faceAiService';
+import { guruOwnsMapel } from '@/constants/mapel';
+import { formatFriendlyError } from '@/utils/friendlyError';
 import { randomUuid, sha256Hex } from '@/utils/sha256';
 import type {
   AnswerOption,
@@ -244,8 +247,8 @@ function buildSampleQuestionsForSubject(
       kelas,
       guru_id: guruId,
       question_number: 1,
-      question_text: `[${mapel}] Prinsip utama pengerjaan ujian berbasis komputer offline-first adalah...`,
-      option_a: 'Jawaban tersimpan lokal dan aman meski jaringan terputus',
+      question_text: `[${mapel}] Kelebihan mengerjakan ujian tanpa internet di aplikasi ini adalah...`,
+      option_a: 'Jawaban tersimpan aman di HP meski koneksi terputus',
       option_b: 'Wajib selalu memakai internet cepat selama ujian',
       option_c: 'Soal dihapus sebelum siswa selesai mengerjakan',
       option_d: 'Siswa dapat membuka aplikasi lain bebas selama ujian',
@@ -259,11 +262,11 @@ function buildSampleQuestionsForSubject(
       kelas,
       guru_id: guruId,
       question_number: 2,
-      question_text: `[${mapel}] Tujuan pemeriksaan Mode Pesawat sebelum masuk ruang ujian adalah...`,
-      option_a: 'Menghemat kuota operator',
-      option_b: 'Menjaga integritas dan mencegah akses internet saat ujian berlangsung',
+      question_text: `[${mapel}] Tujuan mengaktifkan Mode Pesawat sebelum masuk ruang ujian adalah...`,
+      option_a: 'Menghemat kuota internet',
+      option_b: 'Menjaga kejujuran dan fokus selama ujian berlangsung',
       option_c: 'Mempercepat pengisian baterai',
-      option_d: 'Menghapus aplikasi lain di perangkat',
+      option_d: 'Menghapus aplikasi lain di HP',
       correct_option: 'B',
       created_at: now,
     },
@@ -274,10 +277,10 @@ function buildSampleQuestionsForSubject(
       kelas,
       guru_id: guruId,
       question_number: 3,
-      question_text: `[${mapel}] Jika sesi ujian terkunci karena keluar dari aplikasi, siswa harus...`,
-      option_a: 'Mematikan ponsel secara paksa',
-      option_b: 'Menghapus aplikasi dan mengunduh ulang',
-      option_c: 'Meminta Token Sesi Kunci (6 angka) kepada Pengawas atau Admin',
+      question_text: `[${mapel}] Jika ujian dijeda karena keluar dari aplikasi, siswa harus...`,
+      option_a: 'Mematikan HP secara paksa',
+      option_b: 'Menghapus aplikasi dan memasang ulang',
+      option_c: 'Meminta kode pembuka 6 angka kepada pengawas atau admin',
       option_d: 'Menunggu hingga hari berikutnya',
       correct_option: 'C',
       created_at: now,
@@ -289,10 +292,10 @@ function buildSampleQuestionsForSubject(
       kelas,
       guru_id: guruId,
       question_number: 4,
-      question_text: `[${mapel}] Setelah ujian selesai secara lokal, langkah terakhir agar jawaban tercatat di server adalah...`,
-      option_a: 'Langsung logout tanpa sinkronisasi',
-      option_b: 'Nyalakan internet lalu kirim jawaban pada menu Tugas hingga mendapat tanda terima',
-      option_c: 'Ubah tanggal perangkat',
+      question_text: `[${mapel}] Setelah selesai mengerjakan ujian, langkah terakhir agar jawaban diterima guru adalah...`,
+      option_a: 'Langsung keluar akun tanpa mengirim jawaban',
+      option_b: 'Nyalakan internet lalu kirim jawaban di menu Tugas hingga muncul bukti kirim',
+      option_c: 'Ubah tanggal di HP',
       option_d: 'Biarkan Mode Pesawat menyala selamanya',
       correct_option: 'B',
       created_at: now,
@@ -304,11 +307,11 @@ function buildSampleQuestionsForSubject(
       kelas,
       guru_id: guruId,
       question_number: 5,
-      question_text: `[${mapel}] Format Token Soal yang dipakai untuk masuk ruang ujian adalah...`,
+      question_text: `[${mapel}] Bentuk Kode Masuk Ujian yang digunakan untuk mulai mengerjakan soal adalah...`,
       option_a: '4 digit angka',
       option_b: '8 huruf kecil',
-      option_c: '6 karakter kombinasi huruf kapital & angka (atau QR Code)',
-      option_d: 'Email sekolah',
+      option_c: '6 huruf kapital dan angka (atau lewat scan QR)',
+      option_d: 'Alamat email sekolah',
       correct_option: 'C',
       created_at: now,
     },
@@ -342,12 +345,14 @@ export const examEngineService = {
   async listExamCatalog(options?: {
     kelas?: string | null;
     guruId?: string | null;
+    mapel?: string | null;
   }): Promise<ExamCatalogItem[]> {
     const meta = await readMeta();
     const localExams = await examLocalRepository.listLocalExams();
     const now = new Date();
     const defaultStart = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
     const defaultEnd = new Date(now.getTime() + 30 * 24 * 3600 * 1000).toISOString();
+    const mapelFilter = options?.mapel?.trim() || '';
 
     type RawUjian = {
       id: string;
@@ -367,7 +372,7 @@ export const examEngineService = {
     let remoteRows: RawUjian[] = [];
     try {
       let query = supabase.from('ujian').select('*').order('created_at', { ascending: false });
-      if (options?.guruId) {
+      if (options?.guruId && !mapelFilter) {
         query = query.eq('guru_id', options.guruId);
       }
       const { data, error } = await query;
@@ -381,6 +386,9 @@ export const examEngineService = {
     const byId = new Map<string, ExamCatalogItem>();
 
     for (const r of remoteRows) {
+      if (mapelFilter && !guruOwnsMapel(mapelFilter, r.mapel)) {
+        continue;
+      }
       if (
         options?.kelas &&
         r.kelas &&
@@ -417,7 +425,7 @@ export const examEngineService = {
         instruksi:
           r.instruksi ??
           tokenMeta?.instruksi ??
-          'Kerjakan soal secara jujur dalam mode offline (Mode Pesawat). Jangan keluar dari aplikasi selama ujian berlangsung.',
+          'Kerjakan ujian dengan jujur dalam Mode Pesawat, dan tetap di aplikasi sampai selesai.',
         accessTokenHash: tokenHash,
         accessTokenHint: tokenHint,
         accessTokenPlain: defaultPlain,
@@ -428,7 +436,7 @@ export const examEngineService = {
     }
 
     // Jika filter kelas menghasilkan kosong dari remote padahal ada ujian di remote, tampilkan semua remote agar siswa tetap bisa uji
-    if (byId.size === 0 && remoteRows.length > 0 && !options?.guruId) {
+    if (byId.size === 0 && remoteRows.length > 0 && !options?.guruId && !mapelFilter) {
       for (const r of remoteRows) {
         const tokenMeta = meta.examTokens[r.id];
         const defaultPlain = tokenMeta?.plain ?? deterministicDefaultAccessToken(r.id);
@@ -447,7 +455,7 @@ export const examEngineService = {
           jumlahSoal: 5,
           instruksi:
             r.instruksi ??
-            'Kerjakan soal secara jujur dalam mode offline (Mode Pesawat).',
+            'Kerjakan ujian dengan jujur dalam Mode Pesawat.',
           accessTokenHash: tokenHash,
           accessTokenHint: r.access_token_hint ?? `${defaultPlain.slice(0, 2)}****`,
           accessTokenPlain: defaultPlain,
@@ -460,6 +468,9 @@ export const examEngineService = {
 
     // Gabungkan ujian lokal yang sudah diunduh agar tetap tampil saat offline
     for (const loc of localExams) {
+      if (mapelFilter && !guruOwnsMapel(mapelFilter, loc.subject_name)) {
+        continue;
+      }
       if (!byId.has(loc.exam_id)) {
         const tokenMeta = meta.examTokens[loc.exam_id];
         byId.set(loc.exam_id, {
@@ -482,11 +493,11 @@ export const examEngineService = {
       }
     }
 
-    // Fallback default katalog demo jika benar-benar belum ada data di Supabase & lokal
-    if (byId.size === 0) {
+    // Fallback default katalog demo jika benar-benar belum ada data di Supabase & lokal (khusus non-guru / siswa)
+    if (byId.size === 0 && !options?.guruId && !mapelFilter) {
       const demos = [
-        { id: 'mtk-uts-1', judul: 'UTS Matematika', mapel: 'Matematika', kelas: options?.kelas || 'X-A', defaultTok: 'KL7H55' },
-        { id: 'bin-uts-1', judul: 'UTS B. Indonesia', mapel: 'B. Indonesia', kelas: options?.kelas || 'X-A', defaultTok: 'BN4M82' },
+        { id: 'mtk-uts-1', judul: 'UTS Matematika', mapel: 'Matematika', kelas: options?.kelas || '7', defaultTok: 'KL7H55' },
+        { id: 'bin-uts-1', judul: 'UTS B. Indonesia', mapel: 'B. Indonesia', kelas: options?.kelas || '7', defaultTok: 'BN4M82' },
       ];
       for (const d of demos) {
         const tokenMeta = meta.examTokens[d.id];
@@ -500,7 +511,7 @@ export const examEngineService = {
           status: 'berlangsung',
           durasiMenit: 90,
           jumlahSoal: 5,
-          instruksi: 'Unduh soal, aktifkan Mode Pesawat, lalu masukkan Token Soal atau scan QR Code dari Guru.',
+          instruksi: 'Siapkan soal, aktifkan Mode Pesawat, lalu masukkan Kode Masuk atau scan QR dari gurumu.',
           accessTokenHash: tokenMeta?.hash ?? proctorService.hashAccessTokenSync(plain),
           accessTokenHint: tokenMeta?.hint ?? `${plain.slice(0, 2)}****`,
           accessTokenPlain: plain,
@@ -523,10 +534,10 @@ export const examEngineService = {
   ): Promise<LocalExamRecord> {
     const existingAttempt = await examLocalRepository.getAttemptByExamId(exam.id);
     if (existingAttempt && existingAttempt.status !== 'NOT_STARTED') {
-      throw new Error('Ujian yang sedang atau sudah dikerjakan tidak dapat ditimpa.');
+      throw new Error('Ujian ini sudah atau sedang kamu kerjakan.');
     }
 
-    onProgress?.({ step: 'Mengunduh paket soal terenkripsi...', percent: 25 });
+    onProgress?.({ step: 'Menyiapkan soal ujian...', percent: 25 });
 
     const meta = await readMeta();
     let questionRecords: LocalQuestionRecord[] = [];
@@ -538,16 +549,21 @@ export const examEngineService = {
         p_ujian_id: exam.id,
       });
       if (!error && Array.isArray(data) && data.length > 0) {
-        questionRecords = (data as Array<Record<string, unknown>>).map((row, idx) => ({
+        questionRecords = (data as Record<string, unknown>[]).map((row, idx) => ({
           question_id: String(row.id ?? `${exam.id}-q-${idx + 1}`),
           exam_id: exam.id,
           package_id: packageId,
           question_number: Number(row.nomor_soal ?? idx + 1),
           question_text: String(row.pertanyaan ?? ''),
+          question_image: row.gambar_soal ? String(row.gambar_soal) : null,
           option_a: String(row.opsi_a ?? ''),
+          option_a_image: row.gambar_opsi_a ? String(row.gambar_opsi_a) : null,
           option_b: String(row.opsi_b ?? ''),
+          option_b_image: row.gambar_opsi_b ? String(row.gambar_opsi_b) : null,
           option_c: String(row.opsi_c ?? ''),
+          option_c_image: row.gambar_opsi_c ? String(row.gambar_opsi_c) : null,
           option_d: String(row.opsi_d ?? ''),
+          option_d_image: row.gambar_opsi_d ? String(row.gambar_opsi_d) : null,
           media_local_path: null,
         }));
       }
@@ -574,15 +590,20 @@ export const examEngineService = {
         package_id: packageId,
         question_number: idx + 1,
         question_text: q.question_text,
+        question_image: q.question_image ?? null,
         option_a: q.option_a,
+        option_a_image: q.option_a_image ?? null,
         option_b: q.option_b,
+        option_b_image: q.option_b_image ?? null,
         option_c: q.option_c,
+        option_c_image: q.option_c_image ?? null,
         option_d: q.option_d,
+        option_d_image: q.option_d_image ?? null,
         media_local_path: null,
       }));
     }
 
-    onProgress?.({ step: 'Memverifikasi integritas SHA-256 & keamanan paket...', percent: 60 });
+    onProgress?.({ step: 'Memeriksa kelengkapan soal...', percent: 60 });
     assertNoAnswerKeyLeak(questionRecords);
 
     const manifestHash = sha256Hex(JSON.stringify(questionRecords));
@@ -626,7 +647,7 @@ export const examEngineService = {
       }
     }
 
-    onProgress?.({ step: 'Menyimpan paket ke database offline SQLite...', percent: 85 });
+    onProgress?.({ step: 'Menyimpan soal agar bisa dibuka tanpa internet...', percent: 85 });
 
     const localExam: LocalExamRecord = {
       exam_id: exam.id,
@@ -655,7 +676,7 @@ export const examEngineService = {
       proctorTokens,
     });
 
-    onProgress?.({ step: 'Paket terverifikasi & siap mode offline!', percent: 100 });
+    onProgress?.({ step: 'Soal siap dikerjakan!', percent: 100 });
     return localExam;
   },
 
@@ -758,7 +779,7 @@ export const examEngineService = {
       token_hash: tokenHash,
       issued_by_name: params.issuer.nama,
       issued_by_role: params.issuer.role === 'admin' ? 'admin' : 'guru',
-      note: params.note?.trim() || 'Token sesi kunci sekali pakai (6 angka)',
+      note: params.note?.trim() || 'Kode pembuka sekali pakai (6 angka)',
       expires_at: expiresAt,
       used: false,
       created_at: now.toISOString(),
@@ -789,20 +810,141 @@ export const examEngineService = {
     return list.filter((t) => t.exam_id === examId || t.exam_id === '*');
   },
 
-  /* ---------- BANK SOAL (GURU / ADMIN) ---------- */
-  async listBankSoal(filter?: { guruId?: string; mapel?: string; examId?: string }): Promise<BankSoalItem[]> {
+  /**
+   * Mengambil daftar peserta ujian (siswa aktif) untuk menampilkan kode pembuka harian 6 angka.
+   * Menyimpan cache lokal agar pengawas tetap bisa melihat daftar siswa meski koneksi lambat/offline.
+   */
+  async listStudentsForUnlockKeys(): Promise<
+    Array<{ id: string; username: string; nama: string; kelas: string }>
+  > {
+    const CACHE_KEY = 'cbt_students_unlock_cache_v1';
+    type StudentRow = { id: string; username: string; nama: string; kelas: string };
+
+    const mapRows = (raw: Array<Record<string, unknown>>): StudentRow[] =>
+      raw
+        .filter((r) => !r.role || String(r.role) === 'siswa')
+        .filter((r) => r.is_active !== false)
+        .map((r) => ({
+          id: String(r.id ?? r.username ?? ''),
+          username: String(r.username ?? ''),
+          nama: String(r.nama ?? ''),
+          kelas: String(r.kelas ?? ''),
+        }))
+        .filter((r) => r.nama.trim().length > 0)
+        .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+
+    // 1) Coba RPC staff_list_students (berlaku untuk Admin & Guru)
+    try {
+      const { data, error } = await supabase.rpc('staff_list_students');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const list = mapRows(data as Array<Record<string, unknown>>);
+        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(list)).catch(() => {});
+        return list;
+      }
+    } catch {
+      // Lanjut fallback
+    }
+
+    // 2) Fallback: admin_list_users (khusus Admin bila migrasi terbaru belum dijalankan)
+    try {
+      const { data, error } = await supabase.rpc('admin_list_users');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const list = mapRows(data as Array<Record<string, unknown>>);
+        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(list)).catch(() => {});
+        return list;
+      }
+    } catch {
+      // Lanjut fallback
+    }
+
+    // 3) Fallback: query langsung tabel users
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('id, username, nama, kelas, role, is_active')
+        .eq('role', 'siswa')
+        .order('nama', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const list = mapRows(data as Array<Record<string, unknown>>);
+        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(list)).catch(() => {});
+        return list;
+      }
+    } catch {
+      // Lanjut fallback cache
+    }
+
+    // 4) Fallback cache lokal offline
+    try {
+      const cached = await AsyncStorage.getItem(CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as StudentRow[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Abaikan
+    }
+
+    return [];
+  },
+
+  /* ---------- KELOLA UJIAN KHUSUS GURU (TERBATAS MAPEL PENGAMPU) ---------- */
+  async saveGuruExam(params: {
+    id?: string;
+    judul: string;
+    mapel?: string;
+    kelas: string;
+    status: 'berlangsung' | 'terjadwal' | 'selesai';
+    durasiMenit?: number;
+    instruksi?: string;
+  }): Promise<{ id: string }> {
+    const { data, error } = await supabase.rpc('guru_upsert_ujian', {
+      p_id: params.id ?? null,
+      p_judul: params.judul.trim(),
+      p_kelas: params.kelas.trim(),
+      p_status: params.status,
+      p_durasi_menit: Math.max(5, Math.round(params.durasiMenit ?? 60)),
+      p_instruksi: params.instruksi?.trim() || null,
+      p_mapel: params.mapel?.trim() || null,
+    });
+    if (error) {
+      throw new Error(formatFriendlyError(error, 'Gagal menyimpan ujian.'));
+    }
+    return { id: String(data ?? params.id ?? '') };
+  },
+
+  async deleteGuruExam(examId: string): Promise<void> {
+    const { error } = await supabase.rpc('guru_delete_ujian', {
+      p_id: examId,
+    });
+    if (error) {
+      throw new Error(formatFriendlyError(error, 'Gagal menghapus ujian.'));
+    }
+  },
+
+  /* ---------- BANK SOAL / PORTAL SOAL (GURU & ADMIN) ---------- */
+  async listBankSoal(filter?: {
+    guruId?: string;
+    mapel?: string | null;
+    examId?: string;
+  }): Promise<BankSoalItem[]> {
     const meta = await readMeta();
+    const localById = new Map<string, BankSoalItem>(meta.bankSoal.map((item) => [item.id, item]));
     let list = [...meta.bankSoal];
 
+    let loadedViaRpc = false;
     try {
-      let query = supabase.from('soal_ujian').select('*').order('nomor_soal', { ascending: true });
-      if (filter?.examId) query = query.eq('ujian_id', filter.examId);
-      const { data, error } = await query;
-      if (!error && Array.isArray(data) && data.length > 0) {
+      const { data, error } = await supabase.rpc('list_soal_ujian_staff', {
+        p_ujian_id: filter?.examId ?? null,
+      });
+      if (!error && Array.isArray(data)) {
+        loadedViaRpc = true;
         const remoteIds = new Set<string>();
         const remoteMapped: BankSoalItem[] = (data as Array<Record<string, unknown>>).map((r, i) => {
           const id = String(r.id);
           remoteIds.add(id);
+          const rawKey = String(r.kunci_jawaban ?? localById.get(id)?.correct_option ?? 'A').toUpperCase();
+          const key: AnswerOption =
+            rawKey === 'A' || rawKey === 'B' || rawKey === 'C' || rawKey === 'D' ? rawKey : 'A';
           return {
             id,
             exam_id: r.ujian_id ? String(r.ujian_id) : null,
@@ -811,55 +953,116 @@ export const examEngineService = {
             guru_id: String(r.guru_id ?? ''),
             question_number: Number(r.nomor_soal ?? i + 1),
             question_text: String(r.pertanyaan ?? ''),
+            question_image: r.gambar_soal ? String(r.gambar_soal) : localById.get(id)?.question_image ?? null,
             option_a: String(r.opsi_a ?? ''),
+            option_a_image: r.gambar_opsi_a ? String(r.gambar_opsi_a) : localById.get(id)?.option_a_image ?? null,
             option_b: String(r.opsi_b ?? ''),
+            option_b_image: r.gambar_opsi_b ? String(r.gambar_opsi_b) : localById.get(id)?.option_b_image ?? null,
             option_c: String(r.opsi_c ?? ''),
+            option_c_image: r.gambar_opsi_c ? String(r.gambar_opsi_c) : localById.get(id)?.option_c_image ?? null,
             option_d: String(r.opsi_d ?? ''),
-            correct_option: (String(r.kunci_jawaban ?? 'A').toUpperCase() as AnswerOption) || 'A',
+            option_d_image: r.gambar_opsi_d ? String(r.gambar_opsi_d) : localById.get(id)?.option_d_image ?? null,
+            correct_option: key,
             created_at: String(r.created_at ?? new Date().toISOString()),
           };
         });
         list = [...remoteMapped, ...list.filter((l) => !remoteIds.has(l.id))];
       }
     } catch {
-      // Use local store
+      // Fallback ke query tabel langsung bila RPC 002 belum terpasang
     }
 
-    if (filter?.mapel) {
-      const m = filter.mapel.toLowerCase();
-      list = list.filter((q) => q.mapel.toLowerCase() === m);
+    if (!loadedViaRpc) {
+      try {
+        let query = supabase.from('soal_ujian').select('*').order('nomor_soal', { ascending: true });
+        if (filter?.examId) query = query.eq('ujian_id', filter.examId);
+        const { data, error } = await query;
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const remoteIds = new Set<string>();
+          const remoteMapped: BankSoalItem[] = (data as Array<Record<string, unknown>>).map((r, i) => {
+            const id = String(r.id);
+            remoteIds.add(id);
+            const rawKey = String(r.kunci_jawaban ?? localById.get(id)?.correct_option ?? 'A').toUpperCase();
+            const key: AnswerOption =
+              rawKey === 'A' || rawKey === 'B' || rawKey === 'C' || rawKey === 'D' ? rawKey : 'A';
+            return {
+              id,
+              exam_id: r.ujian_id ? String(r.ujian_id) : null,
+              mapel: String(r.mapel ?? ''),
+              kelas: String(r.kelas ?? ''),
+              guru_id: String(r.guru_id ?? ''),
+              question_number: Number(r.nomor_soal ?? i + 1),
+              question_text: String(r.pertanyaan ?? ''),
+              question_image: r.gambar_soal ? String(r.gambar_soal) : localById.get(id)?.question_image ?? null,
+              option_a: String(r.opsi_a ?? ''),
+              option_a_image: r.gambar_opsi_a ? String(r.gambar_opsi_a) : localById.get(id)?.option_a_image ?? null,
+              option_b: String(r.opsi_b ?? ''),
+              option_b_image: r.gambar_opsi_b ? String(r.gambar_opsi_b) : localById.get(id)?.option_b_image ?? null,
+              option_c: String(r.opsi_c ?? ''),
+              option_c_image: r.gambar_opsi_c ? String(r.gambar_opsi_c) : localById.get(id)?.option_c_image ?? null,
+              option_d: String(r.opsi_d ?? ''),
+              option_d_image: r.gambar_opsi_d ? String(r.gambar_opsi_d) : localById.get(id)?.option_d_image ?? null,
+              correct_option: key,
+              created_at: String(r.created_at ?? new Date().toISOString()),
+            };
+          });
+          list = [...remoteMapped, ...list.filter((l) => !remoteIds.has(l.id))];
+        }
+      } catch {
+        // Use local store
+      }
+    }
+
+    if (filter?.mapel && filter.mapel.trim()) {
+      list = list.filter((q) => guruOwnsMapel(filter.mapel, q.mapel));
     }
     if (filter?.examId) {
       list = list.filter((q) => q.exam_id === filter.examId);
     }
-    if (filter?.guruId) {
+    if (filter?.guruId && !filter?.mapel) {
       list = list.filter((q) => !q.guru_id || q.guru_id === filter.guruId);
     }
 
-    return list;
+    return list.sort((a, b) => a.question_number - b.question_number);
   },
 
-  async saveBankSoal(item: Omit<BankSoalItem, 'id' | 'created_at' | 'question_number'> & { id?: string }): Promise<BankSoalItem> {
+  async saveBankSoal(
+    item: Omit<BankSoalItem, 'id' | 'created_at' | 'question_number'> & {
+      id?: string;
+      question_number?: number;
+    },
+  ): Promise<BankSoalItem> {
     const meta = await readMeta();
     const existingIdx = item.id ? meta.bankSoal.findIndex((x) => x.id === item.id) : -1;
+    const sameScopeCount = meta.bankSoal.filter(
+      (x) => (item.exam_id ? x.exam_id === item.exam_id : x.mapel.toLowerCase() === item.mapel.trim().toLowerCase()),
+    ).length;
+
     const saved: BankSoalItem = {
       id: item.id ?? randomUuid(),
       exam_id: item.exam_id,
       mapel: item.mapel.trim(),
       kelas: item.kelas.trim(),
       guru_id: item.guru_id,
-      question_number: existingIdx >= 0 ? meta.bankSoal[existingIdx].question_number : meta.bankSoal.length + 1,
+      question_number:
+        item.question_number ??
+        (existingIdx >= 0 ? meta.bankSoal[existingIdx].question_number : sameScopeCount + 1),
       question_text: item.question_text.trim(),
+      question_image: item.question_image ?? null,
       option_a: item.option_a.trim(),
+      option_a_image: item.option_a_image ?? null,
       option_b: item.option_b.trim(),
+      option_b_image: item.option_b_image ?? null,
       option_c: item.option_c.trim(),
+      option_c_image: item.option_c_image ?? null,
       option_d: item.option_d.trim(),
+      option_d_image: item.option_d_image ?? null,
       correct_option: item.correct_option,
       created_at: existingIdx >= 0 ? meta.bankSoal[existingIdx].created_at : new Date().toISOString(),
     };
 
     try {
-      await supabase.rpc('upsert_soal_ujian', {
+      const rpcRes = await supabase.rpc('upsert_soal_ujian', {
         p_id: saved.id,
         p_ujian_id: saved.exam_id,
         p_mapel: saved.mapel,
@@ -871,28 +1074,78 @@ export const examEngineService = {
         p_opsi_c: saved.option_c,
         p_opsi_d: saved.option_d,
         p_kunci_jawaban: saved.correct_option,
+        p_gambar_soal: saved.question_image,
+        p_gambar_opsi_a: saved.option_a_image,
+        p_gambar_opsi_b: saved.option_b_image,
+        p_gambar_opsi_c: saved.option_c_image,
+        p_gambar_opsi_d: saved.option_d_image,
       });
-    } catch {
-      // Local store tetap menyimpan
+      if (rpcRes.error && /could not find the function/i.test(rpcRes.error.message)) {
+        const fallback = await supabase.rpc('upsert_soal_ujian', {
+          p_id: saved.id,
+          p_ujian_id: saved.exam_id,
+          p_mapel: saved.mapel,
+          p_kelas: saved.kelas,
+          p_nomor_soal: saved.question_number,
+          p_pertanyaan: saved.question_text,
+          p_opsi_a: saved.option_a,
+          p_opsi_b: saved.option_b,
+          p_opsi_c: saved.option_c,
+          p_opsi_d: saved.option_d,
+          p_kunci_jawaban: saved.correct_option,
+        });
+        if (fallback.error && /ditolak|hanya guru|mata pelajaran/i.test(fallback.error.message)) {
+          throw new Error(formatFriendlyError(fallback.error, 'Kamu tidak memiliki izin menyimpan soal untuk mata pelajaran ini.'));
+        }
+      } else if (rpcRes.error && /ditolak|hanya guru|mata pelajaran/i.test(rpcRes.error.message)) {
+        throw new Error(formatFriendlyError(rpcRes.error, 'Kamu tidak memiliki izin menyimpan soal untuk mata pelajaran ini.'));
+      }
+    } catch (err) {
+      if (err instanceof Error && /izin|ditolak|mata pelajaran|hanya guru/i.test(err.message)) {
+        throw err;
+      }
+      // Offline fallback: simpan di local store
     }
 
     if (existingIdx >= 0) meta.bankSoal[existingIdx] = saved;
-    else meta.bankSoal = [saved, ...meta.bankSoal];
+    else meta.bankSoal = [...meta.bankSoal, saved];
     await writeMeta(meta);
     return saved;
+  },
+
+  async saveBankSoalBulk(
+    items: Array<Omit<BankSoalItem, 'id' | 'created_at' | 'question_number'>>,
+    startingNumber = 1,
+  ): Promise<BankSoalItem[]> {
+    const savedAll: BankSoalItem[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const saved = await this.saveBankSoal({
+        ...items[i],
+        question_number: startingNumber + i,
+      });
+      savedAll.push(saved);
+    }
+    return savedAll;
   },
 
   async deleteBankSoal(id: string): Promise<BankSoalItem | null> {
     const meta = await readMeta();
     const found = meta.bankSoal.find((x) => x.id === id) ?? null;
-    meta.bankSoal = meta.bankSoal.filter((x) => x.id !== id);
-    await writeMeta(meta);
 
     try {
-      await supabase.rpc('delete_soal_ujian', { p_id: id });
-    } catch {
+      const { error } = await supabase.rpc('delete_soal_ujian', { p_id: id });
+      if (error && /ditolak|hanya guru|mata pelajaran/i.test(error.message)) {
+        throw new Error(formatFriendlyError(error, 'Kamu tidak memiliki izin menghapus soal ini.'));
+      }
+    } catch (err) {
+      if (err instanceof Error && /izin|ditolak|mata pelajaran|hanya guru/i.test(err.message)) {
+        throw err;
+      }
       // Ignore if offline or not migrated
     }
+
+    meta.bankSoal = meta.bankSoal.filter((x) => x.id !== id);
+    await writeMeta(meta);
     return found;
   },
 
@@ -904,10 +1157,15 @@ export const examEngineService = {
       kelas: item.kelas,
       guru_id: item.guru_id,
       question_text: item.question_text,
+      question_image: item.question_image ?? null,
       option_a: item.option_a,
+      option_a_image: item.option_a_image ?? null,
       option_b: item.option_b,
+      option_b_image: item.option_b_image ?? null,
       option_c: item.option_c,
+      option_c_image: item.option_c_image ?? null,
       option_d: item.option_d,
+      option_d_image: item.option_d_image ?? null,
       correct_option: item.correct_option,
     });
   },
@@ -923,7 +1181,7 @@ export const examEngineService = {
     student: SessionUser | null,
   ): Promise<{ success: boolean; receipt?: SubmissionReceipt; error?: string }> {
     const attempt = await examLocalRepository.getAttemptById(attemptId);
-    if (!attempt) return { success: false, error: 'Data percobaan ujian lokal tidak ditemukan.' };
+    if (!attempt) return { success: false, error: 'Data jawaban ujian tidak ditemukan di HP ini.' };
 
     if (attempt.sync_status === 'SENT' && attempt.receipt_code) {
       return {
@@ -943,7 +1201,7 @@ export const examEngineService = {
     if (!online) {
       return {
         success: false,
-        error: 'Koneksi internet belum aktif. Matikan Mode Pesawat & nyalakan Wi-Fi/Data untuk mengirim jawaban.',
+        error: 'Internet belum menyala. Matikan Mode Pesawat dan hubungkan Wi-Fi atau data dulu ya.',
       };
     }
 
@@ -1096,15 +1354,15 @@ export const examEngineService = {
     return { success: true, receipt };
   },
 
-  /* ---------- REKAP NILAI & LOG PENGAWASAN (GURU & ADMIN) ---------- */
-  async listExamResults(): Promise<ExamResultSummary[]> {
+  /* ---------- REKAP NILAI, RESET UJIAN SISWA, & LOG PENGAWASAN (GURU & ADMIN) ---------- */
+  async listExamResults(filter?: { mapel?: string | null }): Promise<ExamResultSummary[]> {
     const meta = await readMeta();
     let list = [...meta.results];
     try {
       const { data, error } = await supabase.rpc('list_hasil_ujian');
       if (!error && Array.isArray(data) && data.length > 0) {
         const seen = new Set<string>();
-        const remote: ExamResultSummary[] = (data as Array<Record<string, unknown>>).map((r) => {
+        const remote: ExamResultSummary[] = (data as Record<string, unknown>[]).map((r) => {
           const attId = String(r.attempt_id);
           seen.add(attId);
           return {
@@ -1130,7 +1388,194 @@ export const examEngineService = {
     } catch {
       // Local fallback
     }
+
+    if (filter?.mapel && filter.mapel.trim()) {
+      list = list.filter((r) => guruOwnsMapel(filter.mapel, r.mapel));
+    }
+
     return list;
+  },
+
+  /**
+   * Mereset ujian siswa yang sedang mengerjakan maupun sudah selesai mengerjakan.
+   * Admin dapat mereset semua ujian; Guru hanya dapat mereset ujian mata pelajarannya sendiri.
+   */
+  async resetStudentExamAttempt(params: {
+    examId: string;
+    studentId: string;
+    studentName?: string;
+    reason?: string;
+  }): Promise<{ resetAt: string }> {
+    const RESET_QUEUE_KEY = 'cbt_local_exam_resets_v1';
+    let resetAt = new Date().toISOString();
+
+    const { data, error } = await supabase.rpc('staff_reset_ujian_siswa', {
+      p_ujian_id: params.examId,
+      p_siswa_id: params.studentId,
+      p_reason: params.reason?.trim() || null,
+    });
+
+    if (error) {
+      if (/ditolak|hanya admin|mata pelajaran|tidak ditemukan/i.test(error.message)) {
+        throw new Error(formatFriendlyError(error, 'Kamu tidak memiliki izin mereset ujian siswa ini.'));
+      }
+      // Jika RPC belum dipasang atau offline, tetap lanjut reset lokal agar tidak macet
+    } else if (data) {
+      resetAt = String(data);
+    }
+
+    // Bersihkan hasil lokal & log lokal terkait siswa dan ujian tersebut
+    const meta = await readMeta();
+    meta.results = meta.results.filter(
+      (r) => !(r.exam_id === params.examId && r.student_id === params.studentId),
+    );
+    await writeMeta(meta);
+
+    // Simpan sinyal reset lokal untuk perangkat yang sama
+    try {
+      const raw = await AsyncStorage.getItem(RESET_QUEUE_KEY);
+      const map = raw ? (JSON.parse(raw) as Record<string, Record<string, string>>) : {};
+      if (!map[params.studentId]) map[params.studentId] = {};
+      map[params.studentId][params.examId] = resetAt;
+      await AsyncStorage.setItem(RESET_QUEUE_KEY, JSON.stringify(map));
+    } catch {
+      // Abaikan
+    }
+
+    // Bersihkan attempt lokal & status verifikasi wajah pengawas di perangkat ini jika ada
+    try {
+      await examLocalRepository.resetLocalExamAttempt(params.examId);
+      await faceAiService.clearExamProctorFaceVerified(params.examId);
+    } catch {
+      // Abaikan
+    }
+
+    return { resetAt };
+  },
+
+  /**
+   * Mengambil riwayat reset ujian siswa (Admin: semua; Guru: mapel miliknya).
+   */
+  async listExamResets(examId?: string): Promise<
+    {
+      id: string;
+      exam_id: string;
+      student_id: string;
+      student_name: string;
+      student_username: string;
+      exam_title: string;
+      mapel: string;
+      reset_at: string;
+      reason: string;
+    }[]
+  > {
+    try {
+      const { data, error } = await supabase.rpc('staff_list_reset_ujian', {
+        p_ujian_id: examId ?? null,
+      });
+      if (!error && Array.isArray(data)) {
+        return (data as Record<string, unknown>[]).map((r) => ({
+          id: String(r.id ?? ''),
+          exam_id: String(r.ujian_id ?? ''),
+          student_id: String(r.siswa_id ?? ''),
+          student_name: String(r.siswa_nama ?? 'Siswa'),
+          student_username: String(r.siswa_username ?? '-'),
+          exam_title: String(r.ujian_judul ?? '-'),
+          mapel: String(r.mapel ?? '-'),
+          reset_at: String(r.reset_at ?? new Date().toISOString()),
+          reason: String(r.reason ?? ''),
+        }));
+      }
+    } catch {
+      // Offline / RPC belum dijalankan
+    }
+    return [];
+  },
+
+  /**
+   * Dipanggil otomatis di sisi siswa (Home, Daftar Ujian, Detail Ujian, Tugas).
+   * Jika Admin/Guru baru saja mereset ujian siswa ini, sesi lokal yang sedang berjalan
+   * maupun sudah selesai akan dibersihkan otomatis sehingga siswa bisa mengerjakan ulang.
+   */
+  async syncPendingResetsForStudent(studentId?: string | null): Promise<string[]> {
+    if (!studentId) return [];
+
+    const APPLIED_KEY = 'cbt_applied_exam_resets_v1';
+    const LOCAL_QUEUE_KEY = 'cbt_local_exam_resets_v1';
+    const resetsByExam = new Map<string, string>();
+
+    // 1) Ambil sinyal reset dari Supabase
+    try {
+      const { data, error } = await supabase.rpc('get_my_exam_resets', {
+        p_siswa_id: studentId,
+      });
+      if (!error && Array.isArray(data)) {
+        for (const r of data as Record<string, unknown>[]) {
+          const exId = String(r.ujian_id ?? '');
+          const at = String(r.reset_at ?? '');
+          if (exId && at) resetsByExam.set(exId, at);
+        }
+      }
+    } catch {
+      // Offline: tetap cek sinyal reset lokal
+    }
+
+    // 2) Gabungkan sinyal reset lokal (jika diuji di perangkat yang sama)
+    try {
+      const rawLocal = await AsyncStorage.getItem(LOCAL_QUEUE_KEY);
+      if (rawLocal) {
+        const localMap = JSON.parse(rawLocal) as Record<string, Record<string, string>>;
+        const forStudent = localMap[studentId];
+        if (forStudent) {
+          for (const [exId, at] of Object.entries(forStudent)) {
+            const prev = resetsByExam.get(exId);
+            if (!prev || Date.parse(at) > Date.parse(prev)) {
+              resetsByExam.set(exId, at);
+            }
+          }
+        }
+      }
+    } catch {
+      // Abaikan
+    }
+
+    if (resetsByExam.size === 0) return [];
+
+    let appliedAll: Record<string, Record<string, string>> = {};
+    try {
+      const rawApplied = await AsyncStorage.getItem(APPLIED_KEY);
+      if (rawApplied) {
+        appliedAll = JSON.parse(rawApplied) as Record<string, Record<string, string>>;
+      }
+    } catch {
+      appliedAll = {};
+    }
+    const appliedForStudent = appliedAll[studentId] ?? {};
+    const appliedExamIds: string[] = [];
+
+    for (const [examId, resetAt] of resetsByExam.entries()) {
+      const lastApplied = appliedForStudent[examId];
+      if (lastApplied && Date.parse(lastApplied) >= Date.parse(resetAt)) {
+        continue;
+      }
+
+      const att = await examLocalRepository.getAttemptByExamId(examId);
+      const attTs = att ? Date.parse(att.started_at || att.last_checkpoint_at || '') : 0;
+      const resetTs = Date.parse(resetAt);
+
+      // Reset jika belum ada attempt baru setelah waktu reset
+      if (!att || Number.isNaN(attTs) || Number.isNaN(resetTs) || attTs <= resetTs) {
+        await examLocalRepository.resetLocalExamAttempt(examId);
+        await faceAiService.clearExamProctorFaceVerified(examId);
+        appliedExamIds.push(examId);
+      }
+
+      appliedForStudent[examId] = resetAt;
+    }
+
+    appliedAll[studentId] = appliedForStudent;
+    await AsyncStorage.setItem(APPLIED_KEY, JSON.stringify(appliedAll)).catch(() => {});
+    return appliedExamIds;
   },
 
   async listViolationAudit(): Promise<ViolationAuditRecord[]> {
@@ -1195,44 +1640,56 @@ export const examEngineService = {
     newPassword: string;
   }): Promise<{ message: string }> {
     if (params.newPassword.length < 6) {
-      throw new Error('Password baru minimal 6 karakter.');
+      throw new Error('Kata sandi baru minimal 6 karakter.');
     }
 
-    if (params.user.role === 'siswa') {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const hasGoogleSession = Boolean(sessionData.session);
+
+    // Siswa atau Admin yang masuk dengan username & sandi (tanpa sesi Google)
+    if (params.user.role === 'siswa' || !hasGoogleSession) {
       if (!params.oldPassword) {
-        throw new Error('Password lama wajib diisi untuk verifikasi.');
+        throw new Error('Masukkan kata sandi lamamu dulu ya.');
       }
-      const { error } = await supabase.rpc('change_student_password', {
+
+      const rpcName =
+        params.user.role === 'siswa' ? 'change_account_password' : 'change_account_password';
+      const { error } = await supabase.rpc(rpcName, {
         p_username: params.user.username,
         p_old_password: params.oldPassword,
         p_new_password: params.newPassword,
       });
 
       if (error) {
-        if (/could not find the function|does not exist/i.test(error.message)) {
-          throw new Error(
-            'Fungsi RPC change_student_password belum terpasang di Supabase. Jalankan file supabase/migrations/001_cbt_exam_engine.sql di SQL Editor Supabase terlebih dahulu.',
-          );
+        // Fallback ke RPC lama `change_student_password` khusus siswa jika migrasi 002 belum dijalankan
+        if (
+          params.user.role === 'siswa' &&
+          /could not find the function|does not exist/i.test(error.message)
+        ) {
+          const retry = await supabase.rpc('change_student_password', {
+            p_username: params.user.username,
+            p_old_password: params.oldPassword,
+            p_new_password: params.newPassword,
+          });
+          if (retry.error) {
+            throw new Error(formatFriendlyError(retry.error, 'Gagal mengubah kata sandi.'));
+          }
+          return { message: 'Kata sandi berhasil diperbarui!' };
         }
-        throw new Error(error.message);
+        throw new Error(formatFriendlyError(error, 'Gagal mengubah kata sandi.'));
       }
 
-      return { message: 'Password akun siswa berhasil diperbarui.' };
+      return { message: 'Kata sandi berhasil diperbarui!' };
     }
 
-    // Guru & Admin memakai sesi Supabase Auth (Google OAuth)
-    const { data: sessionData } = await supabase.auth.getSession();
-    if (!sessionData.session) {
-      throw new Error('Sesi autentikasi habis. Silakan login ulang dengan Google.');
-    }
-
+    // Guru & Admin yang masuk dengan akun Google
     const { error } = await supabase.auth.updateUser({
       password: params.newPassword,
     });
     if (error) {
-      throw new Error(error.message);
+      throw new Error(formatFriendlyError(error, 'Gagal memperbarui kata sandi.'));
     }
 
-    return { message: 'Password akun berhasil diperbarui di Supabase Auth.' };
+    return { message: 'Kata sandi berhasil diperbarui!' };
   },
 };

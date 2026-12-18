@@ -41,6 +41,8 @@ export default function HomeDashboard() {
       const net = await NetInfo.fetch();
       setIsOnline(Boolean(net.isConnected && net.isInternetReachable !== false));
 
+      await examEngineService.syncPendingResetsForStudent(user?.id);
+
       const [catalog, localList, attempts, avatar] = await Promise.all([
         examEngineService.listExamCatalog({ kelas: user?.kelas }),
         examLocalRepository.listLocalExams(),
@@ -135,7 +137,7 @@ export default function HomeDashboard() {
                     color={isOnline ? '#16A34A' : '#D97706'}
                   />
                   <Text style={[styles.connText, { color: isOnline ? '#16A34A' : '#D97706' }]}>
-                    {isOnline ? 'Online' : 'Mode Offline'}
+                    {isOnline ? 'Terhubung' : 'Tanpa Internet'}
                   </Text>
                 </View>
                 {user?.kelas ? (
@@ -187,7 +189,7 @@ export default function HomeDashboard() {
                 <Ionicons name="document-text-outline" size={20} color="#0F6BFF" />
               </View>
               <Text style={styles.statValue}>{readyCount}</Text>
-              <Text style={styles.statLabel}>Paket Siap Offline</Text>
+              <Text style={styles.statLabel}>Soal Siap Dikerjakan</Text>
             </Pressable>
 
             <Pressable
@@ -207,7 +209,7 @@ export default function HomeDashboard() {
                 />
               </View>
               <Text style={styles.statValue}>{pendingSyncCount}</Text>
-              <Text style={styles.statLabel}>Menunggu Kirim</Text>
+              <Text style={styles.statLabel}>Belum Dikirim</Text>
             </Pressable>
           </View>
 
@@ -250,12 +252,12 @@ export default function HomeDashboard() {
                       {exam.jumlahSoal} soal • {exam.durasiMenit} menit
                     </Text>
                     {isLocked ? (
-                      <Text style={styles.lockedHint}>Terkunci — butuh Token Sesi Kunci</Text>
+                      <Text style={styles.lockedHint}>Ujian dijeda — minta kode 6 angka ke pengawas</Text>
                     ) : isInProgress ? (
                       <Text style={styles.progressHint}>Sedang dikerjakan</Text>
                     ) : isDone ? (
                       <Text style={styles.doneHint}>
-                        {att?.sync_status === 'SENT' ? 'Terkirim • Tanda terima siap' : 'Selesai • Kirim di menu Tugas'}
+                        {att?.sync_status === 'SENT' ? 'Sudah terkirim • Bukti pengiriman siap' : 'Selesai • Kirim jawaban di menu Tugas'}
                       </Text>
                     ) : null}
                   </View>
@@ -267,7 +269,7 @@ export default function HomeDashboard() {
                   ) : isLocked || isInProgress ? (
                     <View style={[styles.donePill, { backgroundColor: isLocked ? '#FEE2E2' : '#FEF3C7' }]}>
                       <Text style={[styles.donePillText, { color: isLocked ? '#DC2626' : '#D97706' }]}>
-                        {isLocked ? 'Terkunci' : 'Lanjut'}
+                        {isLocked ? 'Dijeda' : 'Lanjut'}
                       </Text>
                     </View>
                   ) : (

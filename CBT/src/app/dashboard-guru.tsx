@@ -16,6 +16,7 @@ import type { Href } from 'expo-router';
 import { useAuth } from '@/context/auth-context';
 import { examEngineService } from '@/services/examEngineService';
 import { faceAiService } from '@/services/faceAiService';
+import { formatFriendlyError } from '@/utils/friendlyError';
 import { QrTokenDisplayModal } from '@/components/QrTokenModal';
 import AppCard from '@/components/atoms/AppCard';
 import AppText from '@/components/atoms/AppText';
@@ -84,16 +85,24 @@ export default function DashboardGuru() {
   const [faceVerified, setFaceVerified] = useState(false);
   const [memuat, setMemuat] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [qrExam, setQrExam] = useState<ExamCatalogItem | null>(null);
   const [rotating, setRotating] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!user) return;
+    setErrorMsg('');
     try {
+      const guruMapel = user.mapel?.trim() || '';
+      const hasMapel = Boolean(guruMapel);
       const [exams, bank, results, violations, faceStat] = await Promise.all([
-        examEngineService.listExamCatalog({ guruId: user.id }),
-        examEngineService.listBankSoal({ guruId: user.id }),
+        hasMapel
+          ? examEngineService.listExamCatalog({ guruId: user.id, mapel: guruMapel })
+          : Promise.resolve([] as ExamCatalogItem[]),
+        hasMapel
+          ? examEngineService.listBankSoal({ guruId: user.id, mapel: guruMapel })
+          : Promise.resolve([]),
         examEngineService.listExamResults(),
         examEngineService.listViolationAudit(),
         faceAiService.getProctorVerificationStatus(user.id),
@@ -103,6 +112,8 @@ export default function DashboardGuru() {
       setResultCount(results.length);
       setViolationCount(violations.length);
       setFaceVerified(faceStat.verified);
+    } catch (e) {
+      setErrorMsg(formatFriendlyError(e, 'Sebagian data gagal dimuat. Tarik layar ke bawah untuk mencoba lagi.'));
     } finally {
       setMemuat(false);
     }
@@ -132,6 +143,8 @@ export default function DashboardGuru() {
         accessTokenHint: res.tokenHint,
       });
       await loadData();
+    } catch (e) {
+      setErrorMsg(formatFriendlyError(e, 'Gagal memperbarui kode masuk ujian.'));
     } finally {
       setRotating(false);
     }
@@ -157,6 +170,13 @@ export default function DashboardGuru() {
           }}
         />
 
+        {errorMsg ? (
+          <View style={styles.errBox}>
+            <Ionicons name="alert-circle" size={16} color="#DC2626" />
+            <Text style={styles.errText}>{errorMsg}</Text>
+          </View>
+        ) : null}
+
         {/* Banner Status Verifikasi Wajah Pengawas (AI On-Device) */}
         <Pressable
           onPress={() => router.push('/verifikasi-wajah' as Href)}
@@ -175,12 +195,12 @@ export default function DashboardGuru() {
           </View>
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={styles.faceBannerTitle}>
-              {faceVerified ? 'Wajah Pengawas Terverifikasi' : 'Verifikasi Wajah Pengawas (AI On-Device)'}
+              {faceVerified ? 'Wajah Pengawas Terverifikasi' : 'Verifikasi Wajah Pengawas'}
             </Text>
             <Text style={styles.faceBannerSub}>
               {faceVerified
-                ? 'Akses penerbitan Token Sesi Kunci (6 angka) aktif hari ini.'
-                : 'Ketuk untuk daftar & verifikasi wajah lokal sebelum menerbitkan Token Sesi Kunci.'}
+                ? 'Kamu sudah bisa membuat kode pembuka ujian 6 angka hari ini.'
+                : 'Verifikasi wajahmu dulu agar bisa membuat kode pembuka ujian untuk siswa.'}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#64748B" />
@@ -197,45 +217,43 @@ export default function DashboardGuru() {
         <View style={styles.actions}>
           <GuruActionTile
             icon="qr-code-outline"
-            label="Token & QR Soal"
-            sub="6 kode kapital + QR"
+            label="Ujian & Kode QR"
+            sub={user?.mapel ? `Atur ujian ${user.mapel}` : '6 kode + QR untuk siswa'}
             highlight
             onPress={() => router.push('/kelola-ujian-guru' as Href)}
           />
           <GuruActionTile
             icon="scan-circle-outline"
             label="Verifikasi Wajah"
-            sub={faceVerified ? 'Terverifikasi' : 'AI On-Device'}
+            sub={faceVerified ? 'Sudah terverifikasi' : 'Cek identitas pengawas'}
             highlight={!faceVerified}
             onPress={() => router.push('/verifikasi-wajah' as Href)}
           />
           <GuruActionTile
-            icon="library-outline"
-            label="Bank Soal"
-            sub={`${bankCount} soal tersimpan`}
+            icon="clipboard-outline"
+            label="Portal Input Soal"
+            sub={
+              user?.mapel
+                ? `${bankCount} soal • Mapel ${user.mapel}`
+                : 'Atur mapel lewat Admin'
+            }
             onPress={() => router.push('/bank-soal' as Href)}
           />
           <GuruActionTile
             icon="key-outline"
-            label="Pengawasan & Kunci"
-            sub={`${violationCount} log • Token 6 angka`}
+            label="Pengawasan Ujian"
+            sub={`${violationCount} catatan • Kode 6 angka`}
             onPress={() => router.push('/pengawasan' as Href)}
           />
           <GuruActionTile
             icon="bar-chart-outline"
             label="Rekap Nilai"
-            sub={`${resultCount} peserta selesai`}
+            sub={`${resultCount} siswa selesai`}
             onPress={() => router.push('/rekap-nilai' as Href)}
-          />
-          <GuruActionTile
-            icon="person-circle-outline"
-            label="Profil & Sandi"
-            sub="Avatar & ubah password"
-            onPress={() => router.push('/profile' as Href)}
           />
         </View>
 
-        <SectionTitle>Ujian Saya (Ketuk untuk QR Token)</SectionTitle>
+        <SectionTitle>Ujian Saya (Ketuk untuk Kode & QR)</SectionTitle>
         {memuat ? (
           <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 20 }} />
         ) : daftar.length === 0 ? (
@@ -247,7 +265,7 @@ export default function DashboardGuru() {
             <ListRow
               key={u.id}
               title={u.judul}
-              subtitle={`Kelas ${u.kelas} • Token: ${u.accessTokenPlain ?? u.accessTokenHint ?? '-'}`}
+              subtitle={`Kelas ${u.kelas} • Kode Masuk: ${u.accessTokenPlain ?? u.accessTokenHint ?? '-'}`}
               right={STATUS_LABEL[u.status]}
               rightColor={STATUS_COLOR[u.status]}
               onPress={() => setQrExam(u)}
@@ -274,7 +292,17 @@ export default function DashboardGuru() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 22, paddingBottom: 48 },
+  content: { padding: 22, paddingBottom: 112 },
+  errBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEE2E2',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+  },
+  errText: { flex: 1, fontSize: 12, fontWeight: '600', color: '#DC2626' },
   faceBanner: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,61 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, StatusBar, Animated } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import type { Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Card } from '@/components/card';
 import { useAuth } from '@/context/auth-context';
 import { ROLE_HOME } from '@/constants/roles';
-import { formatFriendlyError } from '@/utils/friendlyError';
+
 
 export default function VerificationScreen() {
-  const { nisn, password } = useLocalSearchParams<{ nisn: string; password: string }>();
+  const { nisn, password } = useLocalSearchParams<{ nisn: string; password: string; }>();
   const { login } = useAuth();
-  const [progress] = useState(() => new Animated.Value(0));
+  const progress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    let active = true;
-    progress.setValue(0);
-    const anim = Animated.timing(progress, {
+    Animated.timing(progress, {
       toValue: 1,
       duration: 2200,
       useNativeDriver: false,
-    });
-    anim.start();
+    }).start();
 
     const t = setTimeout(async () => {
-      try {
-        const loggedUser = await login(nisn ?? '', password ?? '');
-        if (!active) return;
-        if (loggedUser) {
-          router.replace(ROLE_HOME[loggedUser.role]);
-        } else {
-          router.replace('/login-error' as Href);
-        }
-      } catch (err) {
-        if (!active) return;
-        router.replace({
-          pathname: '/login-error',
-          params: { reason: formatFriendlyError(err, 'Gagal memeriksa akun. Periksa koneksi internetmu ya.') },
-        } as unknown as Href);
-      }
-    }, 900);
+      const user = await login(nisn ?? '', password ?? '');
+      if (user) router.replace(ROLE_HOME[user.role]);
+      else router.replace('/login-error');
+    }, 1200);
 
-    return () => {
-      active = false;
-      clearTimeout(t);
-      anim.stop();
-    };
-  }, [nisn, password, login, progress]);
+    return () => clearTimeout(t);
+  }, [nisn, password]);
 
   const progressWidth = progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
 
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
-
+      
       <View style={StyleSheet.absoluteFill}>
         <View style={styles.bgLight} />
         <View style={styles.blob1} />
@@ -69,17 +49,12 @@ export default function VerificationScreen() {
           </LinearGradient>
         </View>
 
-        <Text style={styles.title}>Memeriksa akunmu...</Text>
+        <Text style={styles.title}>Memverifikasi akun...</Text>
         <Text style={styles.subtitle}>Mohon tunggu sebentar</Text>
 
         <View style={styles.progressTrack}>
           <Animated.View style={[styles.progressBar, { width: progressWidth }]}>
-            <LinearGradient
-              colors={['#2575FC', '#51D7F5']}
-              style={StyleSheet.absoluteFill}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-            />
+            <LinearGradient colors={['#2575FC', '#51D7F5']} style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} />
           </Animated.View>
         </View>
       </Card>

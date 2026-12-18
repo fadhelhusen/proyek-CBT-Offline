@@ -1,5 +1,12 @@
-// bottom-nav.tsx — Navbar bawah 4 menu adaptif untuk Siswa, Guru, dan Admin
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+// bottom-nav.tsx — Navbar bawah (pil aktif bisa digeser / diseret)
+// Dependensi: react-native-svg  (npx expo install react-native-svg)
+//
+// Cara pakai:
+//  - Manual (state sendiri):  <BottomNav active={tab} onChange={setTab} />
+//  - Expo Router: lihat _layout.tsx (navbar dipasang sekali lewat <Tabs tabBar=...>).
+//    Nama route harus sama dengan field `route` di NAV_ITEMS di bawah.
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Animated,
@@ -13,21 +20,22 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Role } from '@/constants/roles';
 
+/* ----------------------------- Warna ----------------------------- */
 const C = {
   active: '#2276ED',
   inactive: '#94A3B8',
   pill: '#EAF2FF',
-  bar: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.95)',
-  border: 'rgba(226,232,240,0.9)',
+  // Android: bayangan (elevation) tembus ke warna transparan -> tampak abu-abu, jadi dibuat solid
+  bar: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.92)',
+  border: 'rgba(255,255,255,0.95)',
 };
 
+/* ----------------------------- Ikon ------------------------------ */
+// Path dari SVG asli; viewBox menyesuaikan posisi aslinya di desain.
 type IconProps = { color: string };
-type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
 const Icon = ({ viewBox, children }: { viewBox: string; children: ReactNode }) => (
   <Svg width={24} height={24} viewBox={viewBox} fill="none">
@@ -79,6 +87,18 @@ const TaskIcon = ({ color }: IconProps) => (
   </Icon>
 );
 
+const ChartIcon = ({ color }: IconProps) => (
+  <Icon viewBox="245 776.7 24 24">
+    <Path
+      d="M250.583 794.917V787.583M257 794.917V782.083M263.417 794.917V784.833"
+      stroke={color}
+      strokeWidth={2.3}
+      strokeLinecap="round"
+    />
+    <Path d="M249.667 795.375H264.333" stroke={color} strokeWidth={2} strokeLinecap="round" />
+  </Icon>
+);
+
 const ProfileIcon = ({ color }: IconProps) => (
   <Icon viewBox="312 776.7 24 24">
     <Path
@@ -95,151 +115,128 @@ const ProfileIcon = ({ color }: IconProps) => (
   </Icon>
 );
 
-function makeIonIcon(name: IoniconName) {
-  return function RoleNavIcon({ color }: IconProps) {
-    return <Ionicons name={name} size={22} color={color} />;
-  };
-}
+/* ------------------------------ Data ----------------------------- */
+export type NavKey = 'home' | 'ujian' | 'tugas' | 'statistik' | 'profile';
 
-export type NavKey =
-  | 'home'
-  | 'ujian'
-  | 'tugas'
-  | 'profile'
-  | 'guru-home'
-  | 'guru-ujian'
-  | 'guru-awasi'
-  | 'admin-home'
-  | 'admin-akun'
-  | 'admin-ujian';
-
-export type NavItem = {
+type NavItem = {
   key: NavKey;
   label: string;
+  /** nama route di Expo Router / React Navigation */
   route: string;
   Icon: (p: IconProps) => React.JSX.Element;
 };
 
+// Ubah label / route di sini sesuai struktur project Anda.
 export const NAV_ITEMS: NavItem[] = [
   { key: 'home', label: 'Home', route: 'home-dashboard', Icon: HomeIcon },
   { key: 'ujian', label: 'Ujian', route: 'ujian-list', Icon: ExamIcon },
   { key: 'tugas', label: 'Tugas', route: 'tugas', Icon: TaskIcon },
-  { key: 'profile', label: 'Profil', route: 'profile', Icon: ProfileIcon },
+  { key: 'statistik', label: 'Statistik', route: 'statistik', Icon: ChartIcon },
+  { key: 'profile', label: 'Profile', route: 'profile', Icon: ProfileIcon },
 ];
 
-export const GURU_NAV_ITEMS: NavItem[] = [
-  { key: 'guru-home', label: 'Beranda', route: 'dashboard-guru', Icon: HomeIcon },
-  { key: 'guru-ujian', label: 'Kode & QR', route: 'kelola-ujian-guru', Icon: makeIonIcon('qr-code-outline') },
-  { key: 'guru-awasi', label: 'Awasi', route: 'pengawasan', Icon: makeIonIcon('shield-checkmark-outline') },
-  { key: 'profile', label: 'Profil', route: 'profile', Icon: ProfileIcon },
-];
-
-export const ADMIN_NAV_ITEMS: NavItem[] = [
-  { key: 'admin-home', label: 'Beranda', route: 'dashboard-admin', Icon: HomeIcon },
-  { key: 'admin-akun', label: 'Akun', route: 'kelola-akun', Icon: makeIonIcon('people-outline') },
-  { key: 'admin-ujian', label: 'Ujian', route: 'kelola-ujian', Icon: ExamIcon },
-  { key: 'profile', label: 'Profil', route: 'profile', Icon: ProfileIcon },
-];
-
-export function getNavItemsForRole(role?: Role | null): NavItem[] {
-  if (role === 'admin') return ADMIN_NAV_ITEMS;
-  if (role === 'guru') return GURU_NAV_ITEMS;
-  return NAV_ITEMS;
-}
-
-const PILL_W = 68;
+/* --------------------------- Komponen ---------------------------- */
+const PILL_W = 54;
 const PILL_H = 46;
+const COUNT = NAV_ITEMS.length;
 
 type BottomNavProps = {
-  items?: NavItem[];
   active: NavKey;
   onChange: (key: NavKey) => void;
+  /** jarak dari bawah layar (tambahkan inset safe area kalau perlu) */
   bottomOffset?: number;
   style?: StyleProp<ViewStyle>;
 };
 
-export function BottomNav({
-  items = NAV_ITEMS,
-  active,
-  onChange,
-  bottomOffset,
-  style,
-}: BottomNavProps) {
-  const count = items.length;
+export function BottomNav({ active, onChange, bottomOffset, style }: BottomNavProps) {
   const activeIndex = Math.max(
     0,
-    items.findIndex((i) => i.key === active),
+    NAV_ITEMS.findIndex((i) => i.key === active),
   );
 
+  // Android: naik di atas tombol / bar gesture sistem
   const insets = useSafeAreaInsets();
-  const bottom = bottomOffset ?? (Platform.OS === 'ios' ? 24 : insets.bottom + 14);
+  const bottom = bottomOffset ?? (Platform.OS === 'ios' ? 28 : insets.bottom + 16);
 
   const [slotW, setSlotW] = useState(0);
-  const [x] = useState(() => new Animated.Value(0));
-  const placedRef = useRef(false);
+  const x = useRef(new Animated.Value(0)).current;
+
+  // ref agar PanResponder (dibuat sekali) selalu memakai nilai terbaru
+  const slotRef = useRef(0);
+  const activeRef = useRef(activeIndex);
+  const onChangeRef = useRef(onChange);
+  const startX = useRef(0);
+  const placed = useRef(false);
+  activeRef.current = activeIndex;
+  onChangeRef.current = onChange;
+
+  const offsetOf = useCallback(
+    (index: number) => index * slotRef.current + (slotRef.current - PILL_W) / 2,
+    [],
+  );
+
+  const animateTo = useCallback(
+    (index: number) => {
+      Animated.spring(x, {
+        toValue: offsetOf(index),
+        useNativeDriver: true,
+        speed: 18,
+        bounciness: 7,
+      }).start();
+    },
+    [offsetOf, x],
+  );
 
   const onLayout = (e: LayoutChangeEvent) => {
-    const w = e.nativeEvent.layout.width / count;
+    const w = e.nativeEvent.layout.width / COUNT;
+    slotRef.current = w;
     setSlotW(w);
-    if (!placedRef.current) {
-      x.setValue(activeIndex * w + (w - PILL_W) / 2);
-      placedRef.current = true;
-    }
+    x.setValue(offsetOf(activeRef.current));
+    placed.current = true;
   };
 
+  // Halaman/tab berubah -> pil ikut bergeser
   useEffect(() => {
-    if (slotW <= 0) return;
-    Animated.spring(x, {
-      toValue: activeIndex * slotW + (slotW - PILL_W) / 2,
-      useNativeDriver: true,
-      speed: 18,
-      bounciness: 7,
-    }).start();
-  }, [activeIndex, slotW, x]);
+    if (placed.current && slotW > 0) animateTo(activeIndex);
+  }, [activeIndex, slotW, animateTo]);
 
-  const pan = useMemo(() => {
-    let startX = 0;
-    const min = (slotW - PILL_W) / 2;
-    const max = (items.length - 1) * slotW + (slotW - PILL_W) / 2;
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
-      onPanResponderGrant: () => {
-        x.stopAnimation((v) => {
-          startX = v;
-        });
-      },
-      onPanResponderMove: (_, g) => {
-        if (slotW <= 0) return;
-        x.setValue(Math.min(max, Math.max(min, startX + g.dx)));
-      },
-      onPanResponderRelease: (_, g) => {
-        if (slotW <= 0) return;
-        const raw = (startX + g.dx - min) / slotW;
-        const idx = Math.min(items.length - 1, Math.max(0, Math.round(raw)));
-        if (idx !== activeIndex) onChange(items[idx].key);
-        Animated.spring(x, {
-          toValue: idx * slotW + (slotW - PILL_W) / 2,
-          useNativeDriver: true,
-          speed: 18,
-          bounciness: 7,
-        }).start();
-      },
-      onPanResponderTerminate: () => {
-        if (slotW <= 0) return;
-        Animated.spring(x, {
-          toValue: activeIndex * slotW + (slotW - PILL_W) / 2,
-          useNativeDriver: true,
-          speed: 18,
-          bounciness: 7,
-        }).start();
-      },
-    });
-  }, [activeIndex, items, onChange, slotW, x]);
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        // Tap tetap diteruskan ke tombol tab; hanya gerakan horizontal yang diambil alih
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) =>
+          Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
+        onPanResponderGrant: () => {
+          x.stopAnimation((v) => {
+            startX.current = v;
+          });
+        },
+        onPanResponderMove: (_, g) => {
+          const min = offsetOf(0);
+          const max = offsetOf(COUNT - 1);
+          x.setValue(Math.min(max, Math.max(min, startX.current + g.dx)));
+        },
+        onPanResponderRelease: (_, g) => {
+          const raw = (startX.current + g.dx - offsetOf(0)) / (slotRef.current || 1);
+          const idx = Math.min(COUNT - 1, Math.max(0, Math.round(raw)));
+          if (idx !== activeRef.current) onChangeRef.current(NAV_ITEMS[idx].key);
+          animateTo(idx);
+        },
+        onPanResponderTerminate: () => animateTo(activeRef.current),
+      }),
+    [animateTo, offsetOf, x],
+  );
 
   return (
-    <View style={[styles.bar, { bottom }, style]} {...pan.panHandlers}>
+    <View
+      style={[
+        styles.bar,
+        { bottom },
+        style,
+      ]}
+      {...pan.panHandlers}
+    >
       <View style={styles.row} onLayout={onLayout}>
         {slotW > 0 && (
           <Animated.View
@@ -248,7 +245,7 @@ export function BottomNav({
           />
         )}
 
-        {items.map((item, i) => {
+        {NAV_ITEMS.map((item, i) => {
           const isActive = i === activeIndex;
           return (
             <Pressable
@@ -260,7 +257,7 @@ export function BottomNav({
               accessibilityState={{ selected: isActive }}
             >
               <item.Icon color={isActive ? C.active : C.inactive} />
-              <Text style={[styles.label, !isActive && styles.labelInactive]}>{item.label}</Text>
+              {isActive && <Text style={styles.label}>{item.label}</Text>}
             </Pressable>
           );
         })}
@@ -271,28 +268,29 @@ export function BottomNav({
 
 export default BottomNav;
 
+/* ----------------------------- Style ----------------------------- */
 const styles = StyleSheet.create({
   bar: {
     position: 'absolute',
-    left: 20,
-    right: 20,
-    height: 58,
-    borderRadius: 24,
+    left: 22,
+    right: 22,
+    height: 52,
+    borderRadius: 22,
     paddingHorizontal: 8,
     backgroundColor: C.bar,
     borderWidth: 1,
     borderColor: C.border,
     shadowColor: '#0D1F47',
-    shadowOffset: { width: 0, height: 6 },
+    shadowOffset: { width: 0, height: -1 },
     shadowOpacity: 0.08,
-    shadowRadius: 12,
+    shadowRadius: 1,
     elevation: 6,
   },
   row: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   pill: {
     position: 'absolute',
     left: 0,
-    top: 5,
+    top: 2,
     width: PILL_W,
     height: PILL_H,
     borderRadius: 18,
@@ -305,5 +303,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   label: { fontSize: 11, fontWeight: '700', color: C.active, marginTop: 1 },
-  labelInactive: { fontWeight: '500', color: C.inactive },
 });

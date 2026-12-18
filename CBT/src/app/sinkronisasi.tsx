@@ -68,7 +68,7 @@ export default function Sinkronisasi() {
       setStatus('ok');
     } catch (e) {
       setMs(null);
-      setGalat(e instanceof Error ? e.message : 'Belum dapat terhubung. Periksa koneksi internetmu ya.');
+      setGalat(e instanceof Error ? e.message : 'Tidak dapat terhubung ke server.');
       setStatus('gagal');
     } finally {
       const n = new Date();
@@ -92,9 +92,9 @@ export default function Sinkronisasi() {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.center}>
-          <Text style={styles.muted}>Sesi masukmu sudah habis atau bukan akun admin.</Text>
+          <Text style={styles.muted}>Sesi habis atau bukan akun admin.</Text>
           <Pressable onPress={() => router.replace('/login' as Href)} style={{ marginTop: 16 }}>
-            <Text style={styles.actText}>Masuk ulang</Text>
+            <Text style={styles.actText}>Login ulang</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -103,9 +103,9 @@ export default function Sinkronisasi() {
 
   const warna = status === 'ok' ? COLORS.green : status === 'gagal' ? COLORS.red : COLORS.amber;
   const judul =
-    status === 'ok' ? 'Terhubung' : status === 'gagal' ? 'Belum terhubung' : 'Memeriksa koneksi…';
+    status === 'ok' ? 'Terhubung ke server' : status === 'gagal' ? 'Gagal terhubung' : 'Memeriksa koneksi…';
   const ikon = status === 'ok' ? 'cloud-done-outline' : status === 'gagal' ? 'cloud-offline-outline' : 'sync-outline';
-  const kualitas = ms === null ? '' : ms < 800 ? 'Koneksi cepat' : ms < 2000 ? 'Koneksi stabil' : 'Koneksi agak lambat';
+  const kualitas = ms === null ? '' : ms < 800 ? 'Cepat' : ms < 2000 ? 'Sedang' : 'Lambat';
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -113,8 +113,8 @@ export default function Sinkronisasi() {
         <Pressable onPress={() => router.replace('/dashboard-admin' as Href)} hitSlop={10} style={{ marginBottom: 16 }}>
           <Text style={styles.back}>‹ Kembali</Text>
         </Pressable>
-        <Text style={styles.title}>Status Koneksi</Text>
-        <Text style={styles.muted}>Pantau koneksi dan ringkasan data sekolah</Text>
+        <Text style={styles.title}>Sinkronisasi</Text>
+        <Text style={styles.muted}>Status koneksi dan data di server</Text>
 
         {/* status koneksi */}
         <AppCard style={styles.statusCard} padding={20} radius={22}>
@@ -124,19 +124,19 @@ export default function Sinkronisasi() {
               : <Ionicons name={ikon} size={28} color={warna} />}
           </View>
           <Text style={[styles.statusJudul, { color: warna }]}>{judul}</Text>
-          {status === 'ok' && !!kualitas && (
-            <Text style={styles.muted}>{kualitas}</Text>
+          {status === 'ok' && ms !== null && (
+            <Text style={styles.muted}>Waktu respons {ms} ms • {kualitas}</Text>
           )}
           {status === 'gagal' && <Text style={styles.error}>{galat}</Text>}
           {!!terakhir && <Text style={[styles.muted, { marginTop: 8 }]}>Terakhir dicek: {terakhir}</Text>}
         </AppCard>
 
         <View style={{ marginBottom: 20 }}>
-          <GradientButton text={status === 'cek' ? 'Memeriksa…' : 'Cek ulang koneksi'} onPress={status === 'cek' ? () => {} : cek} />
+          <GradientButton text={status === 'cek' ? 'Memeriksa…' : 'Cek koneksi'} onPress={status === 'cek' ? () => {} : cek} />
         </View>
 
         {/* ringkasan data */}
-        <Text style={styles.section}>Ringkasan Data</Text>
+        <Text style={styles.section}>Data di server</Text>
 
         <AppCard style={styles.card} padding={16} radius={18}>
           <Text style={styles.cardJudul}>Akun</Text>
@@ -161,7 +161,8 @@ export default function Sinkronisasi() {
 
         <AppCard style={styles.note} padding={14} radius={16}>
           <Text style={styles.noteText}>
-            Semua data akun, jadwal ujian, dan kelas tersimpan otomatis saat koneksi internet aktif.
+            Sinkronisasi soal ke HP siswa dan pengiriman jawaban akan muncul di sini setelah halaman
+            pengerjaan ujian dan penyimpanan offline selesai dibuat.
           </Text>
         </AppCard>
       </ScrollView>

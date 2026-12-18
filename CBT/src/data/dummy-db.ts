@@ -28,19 +28,19 @@ export type Ujian = {
 };
 
 export const USERS: User[] = [
-  { id: 's1', username: '2488010000', password: 'siswa123', nama: 'Siswa Contoh', role: 'siswa', kelas: '7' },
-  { id: 's2', username: '2488010001', password: 'siswa123', nama: 'Budi Santoso', role: 'siswa', kelas: '8' },
-  { id: 's3', username: '2488010002', password: 'siswa123', nama: 'Citra Lestari', role: 'siswa', kelas: '9' },
+  { id: 's1', username: '2488010000', password: 'siswa123', nama: 'Siswa Contoh', role: 'siswa', kelas: 'X-A' },
+  { id: 's2', username: '2488010001', password: 'siswa123', nama: 'Budi Santoso', role: 'siswa', kelas: 'X-A' },
+  { id: 's3', username: '2488010002', password: 'siswa123', nama: 'Citra Lestari', role: 'siswa', kelas: 'X-B' },
   { id: 'g1', username: 'guru01', password: 'guru123', nama: 'Bu Sari, S.Pd.', role: 'guru', mapel: 'Matematika' },
   { id: 'g2', username: 'guru02', password: 'guru123', nama: 'Pak Andi, S.Pd.', role: 'guru', mapel: 'B. Indonesia' },
   { id: 'a1', username: 'admin', password: 'admin123', nama: 'Operator Sekolah', role: 'admin' },
 ];
 
 export const UJIAN: Ujian[] = [
-  { id: 'mtk-7', judul: 'UTS Matematika', mapel: 'Matematika', kelas: '7', guruId: 'g1', status: 'berlangsung' },
-  { id: 'mtk-8', judul: 'Quiz Aljabar', mapel: 'Matematika', kelas: '8', guruId: 'g1', status: 'terjadwal' },
-  { id: 'mtk-9', judul: 'UH Bangun Ruang', mapel: 'Matematika', kelas: '9', guruId: 'g1', status: 'selesai' },
-  { id: 'bin-7', judul: 'UTS B. Indonesia', mapel: 'B. Indonesia', kelas: '7', guruId: 'g2', status: 'terjadwal' },
+  { id: 'mtk-xa', judul: 'UTS Matematika', mapel: 'Matematika', kelas: 'X-A', guruId: 'g1', status: 'berlangsung' },
+  { id: 'mtk-xb', judul: 'Quiz Aljabar', mapel: 'Matematika', kelas: 'X-B', guruId: 'g1', status: 'terjadwal' },
+  { id: 'mtk-xc', judul: 'UH Trigonometri', mapel: 'Matematika', kelas: 'X-C', guruId: 'g1', status: 'selesai' },
+  { id: 'bin-xa', judul: 'UTS B. Indonesia', mapel: 'B. Indonesia', kelas: 'X-A', guruId: 'g2', status: 'terjadwal' },
 ];
 
 /* ---------- Fungsi akses (nantinya jadi query Supabase) ---------- */

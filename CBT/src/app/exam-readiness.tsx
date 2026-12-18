@@ -1,385 +1,245 @@
-import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Linking,
-  Platform,
   Pressable,
+  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import type { Href } from 'expo-router';
+import { useRouter } from 'expo-router';
 
-import { GradientButton } from '@/components/GradientButton';
-import { examLocalRepository } from '@/data/local/examLocalRepository';
-import { checkExamScheduleWindow } from '@/domain/validators';
-import { faceAiService } from '@/services/faceAiService';
-import { proctorService, type OfflineReadinessReport } from '@/services/proctorService';
-import type { LocalExamRecord } from '@/types/cbt-exam';
+const checks = [
+  {
+    title: 'Baterai cukup',
+    description: 'Perangkat siap digunakan.',
+  },
+  {
+    title: 'Soal tersimpan offline',
+    description: 'File soal sudah aman.',
+  },
+  {
+    title: 'Penyimpanan cukup',
+    description: 'Tidak ada masalah memori.',
+  },
+  {
+    title: 'PIN operator tersedia',
+    description: 'Untuk kondisi darurat.',
+  },
+];
 
 export default function ExamReadinessScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
-
-  const [exam, setExam] = useState<LocalExamRecord | null>(null);
-  const [questionCount, setQuestionCount] = useState(0);
-  const [netReport, setNetReport] = useState<OfflineReadinessReport | null>(null);
-  const [proctorFaceVerified, setProctorFaceVerified] = useState(false);
-  const [loading, setLoading] = useState(true);
-
-  const recheckAll = useCallback(async () => {
-    if (!id) {
-      setLoading(false);
-      return;
-    }
-    const [loc, qs, report, faceStat] = await Promise.all([
-      examLocalRepository.getLocalExam(id),
-      examLocalRepository.getExamQuestions(id),
-      proctorService.checkOfflineReadiness(),
-      faceAiService.getExamProctorFaceStatus(id),
-    ]);
-    setExam(loc);
-    setQuestionCount(qs.length);
-    setNetReport(report);
-    setProctorFaceVerified(faceStat.verified);
-    setLoading(false);
-  }, [id]);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      if (!id) {
-        if (active) setLoading(false);
-        return;
-      }
-      const [loc, qs, report, faceStat] = await Promise.all([
-        examLocalRepository.getLocalExam(id),
-        examLocalRepository.getExamQuestions(id),
-        proctorService.checkOfflineReadiness(),
-        faceAiService.getExamProctorFaceStatus(id),
-      ]);
-      if (!active) return;
-      setExam(loc);
-      setQuestionCount(qs.length);
-      setNetReport(report);
-      setProctorFaceVerified(faceStat.verified);
-      setLoading(false);
-    })();
-    const unsub = proctorService.subscribeNetwork((report) => {
-      setNetReport(report);
-    });
-    return () => {
-      active = false;
-      unsub();
-    };
-  }, [id]);
-
-  const scheduleCheck = exam
-    ? checkExamScheduleWindow(exam)
-    : { open: false, reason: 'Paket ujian lokal tidak ditemukan.' };
-  const packageOk = questionCount > 0 && (exam?.needs_update ?? 0) === 0;
-  // Pada perangkat mobile wajib Mode Pesawat / offline; di web dev boleh lanjut untuk pratinjau
-  const offlineOk = Boolean(netReport?.isOfflineReady) || Platform.OS === 'web';
-  const canProceed = Boolean(
-    exam && packageOk && proctorFaceVerified && scheduleCheck.open && offlineOk,
-  );
-
-  const checks = [
-    {
-      title: 'Soal sudah siap di HP',
-      description: packageOk
-        ? `${questionCount} soal sudah tersimpan dan siap kamu kerjakan.`
-        : 'Soal belum disiapkan. Kembali ke Detail Ujian dulu ya.',
-      ok: packageOk,
-    },
-    {
-      title: 'Verifikasi wajah pengawas',
-      description: proctorFaceVerified
-        ? 'Wajah pengawas sudah terverifikasi untuk sesi ujian ini.'
-        : 'Wajib verifikasi wajah pengawas dulu sebelum mematikan koneksi.',
-      ok: proctorFaceVerified,
-    },
-    {
-      title: 'Waktu ujian sedang dibuka',
-      description: scheduleCheck.open
-        ? 'Kamu sudah bisa masuk dan mulai mengerjakan.'
-        : scheduleCheck.reason ?? 'Ujian belum dibuka atau sudah berakhir.',
-      ok: scheduleCheck.open,
-    },
-    {
-      title: 'Mode Pesawat aktif',
-      description:
-        netReport?.isOfflineReady
-          ? 'Internet sudah mati. Ujian bisa berjalan tenang tanpa gangguan.'
-          : Platform.OS === 'web'
-            ? 'Mode pratinjau browser aktif.'
-            : 'Wi-Fi atau data seluler masih menyala. Aktifkan Mode Pesawat dulu ya.',
-      ok: offlineOk,
-    },
-  ];
-
-  const handleGoBack = () => {
-    if (id) {
-      router.navigate({
-        pathname: '/verifikasi-wajah',
-        params: { examId: id, examTitle: exam?.title ?? '' },
-      } as unknown as Href);
-    } else {
-      router.navigate('/ujian-list' as Href);
-    }
-  };
+  const router = useRouter();
 
   const handleContinue = () => {
-    if (!id || !canProceed) return;
-    router.push({ pathname: '/token-ujian', params: { id } } as unknown as Href);
+    router.push('../exam-lock-timeline');
   };
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Pressable onPress={handleGoBack} style={styles.backRow} hitSlop={10}>
-          <Ionicons name="arrow-back" size={22} color="#0F172A" />
-          <Text style={styles.backText}>Verifikasi Wajah</Text>
-        </Pressable>
 
-        {/* Stepper 5 tahap */}
-        <View style={styles.stepper}>
-          {['1. Unduh', '2. Wajah', '3. Offline', '4. Kode', '5. Ujian'].map((s, idx) => (
-            <View
-              key={s}
-              style={[
-                styles.stepPill,
-                idx === 2 && styles.stepPillActive,
-                idx < 2 && styles.stepPillDone,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.stepText,
-                  (idx === 2 || idx < 2) && styles.stepTextActive,
-                ]}
-              >
-                {s}
-              </Text>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.heading}>Readiness Check</Text>
+          <Text style={styles.subtitle}>
+            Persiapan sebelum ujian dimulai
+          </Text>
+        </View>
+
+        {/* Ilustrasi */}
+        <View style={styles.heroCard}>
+          <View style={styles.shieldCircle}>
+            <View style={styles.shield}>
+              <Text style={styles.shieldCheck}>✓</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Daftar pemeriksaan */}
+        <View style={styles.checkList}>
+          {checks.map((item) => (
+            <View key={item.title} style={styles.checkCard}>
+              <View style={styles.checkIcon}>
+                <Text style={styles.checkMark}>✓</Text>
+              </View>
+
+              <View style={styles.checkTextContainer}>
+                <Text style={styles.checkTitle}>
+                  {item.title}
+                </Text>
+                <Text style={styles.checkDescription}>
+                  {item.description}
+                </Text>
+              </View>
             </View>
           ))}
         </View>
 
-        <View style={styles.header}>
-          <Text style={styles.heading}>Matikan Koneksi</Text>
-          <Text style={styles.subtitle}>
-            {exam ? `${exam.title} • ${exam.subject_name}` : 'Pastikan HP kamu sudah siap sebelum mulai'}
-          </Text>
-        </View>
-
-        {loading ? (
-          <ActivityIndicator size="large" color="#2575FC" style={{ marginVertical: 40 }} />
-        ) : (
-          <>
-            {/* Ilustrasi status */}
-            <View style={styles.heroCard}>
-              <View
-                style={[
-                  styles.shieldCircle,
-                  { backgroundColor: canProceed ? '#16B86A' : '#F59E0B' },
-                ]}
-              >
-                <Ionicons
-                  name={canProceed ? 'shield-checkmark' : 'airplane-outline'}
-                  size={38}
-                  color="#FFFFFF"
-                />
-              </View>
-              <Text style={styles.heroStatus}>
-                {canProceed
-                  ? 'HP Kamu Sudah Siap!'
-                  : !proctorFaceVerified
-                    ? 'Verifikasi Wajah Pengawas Dulu Ya'
-                    : 'Aktifkan Mode Pesawat Dulu Ya'}
-              </Text>
-              <Text style={styles.heroSub}>
-                {canProceed
-                  ? 'Semua sudah siap. Lanjutkan untuk memasukkan kode masuk ujian dari guru.'
-                  : !proctorFaceVerified
-                    ? 'Sebelum mematikan koneksi, tunjukkan HP ini ke pengawas untuk verifikasi wajah dulu.'
-                    : 'Matikan Wi-Fi dan data seluler, lalu nyalakan Mode Pesawat agar kamu bisa mulai ujian.'}
-              </Text>
-            </View>
-
-            {!proctorFaceVerified && id ? (
-              <View style={{ marginBottom: 14 }}>
-                <GradientButton
-                  text="Verifikasi Wajah Pengawas Sekarang"
-                  onPress={() =>
-                    router.push({
-                      pathname: '/verifikasi-wajah',
-                      params: { examId: id, examTitle: exam?.title ?? '' },
-                    } as unknown as Href)
-                  }
-                />
-              </View>
-            ) : null}
-
-            {/* Panduan Mode Pesawat bila masih online di mobile */}
-            {!netReport?.isOfflineReady && Platform.OS !== 'web' ? (
-              <View style={styles.warningCard}>
-                <Text style={styles.warningTitle}>Langkah Cepat Mematikan Internet:</Text>
-                <Text style={styles.warningDesc}>
-                  1. Usap layar dari atas ke bawah.{'\n'}
-                  2. Matikan Wi-Fi dan Data Seluler.{'\n'}
-                  3. Ketuk ikon Mode Pesawat.
-                </Text>
-                <Pressable onPress={() => Linking.openSettings()} style={styles.settingsBtn}>
-                  <Ionicons name="settings-outline" size={16} color="#2575FC" />
-                  <Text style={styles.settingsBtnText}>Buka Pengaturan HP</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {/* Daftar pemeriksaan */}
-            <View style={styles.checkList}>
-              {checks.map((item) => (
-                <View key={item.title} style={styles.checkCard}>
-                  <View
-                    style={[
-                      styles.checkIcon,
-                      { backgroundColor: item.ok ? '#DCFCE7' : '#FEE2E2' },
-                    ]}
-                  >
-                    <Ionicons
-                      name={item.ok ? 'checkmark' : 'close'}
-                      size={18}
-                      color={item.ok ? '#16A34A' : '#DC2626'}
-                    />
-                  </View>
-
-                  <View style={styles.checkTextContainer}>
-                    <Text style={styles.checkTitle}>{item.title}</Text>
-                    <Text style={styles.checkDescription}>{item.description}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-
-            <View style={{ marginTop: 24, gap: 10 }}>
-              <View style={!canProceed ? { opacity: 0.5 } : undefined}>
-                <GradientButton
-                  text="Lanjut Masukkan Kode Ujian"
-                  onPress={handleContinue}
-                />
-              </View>
-              <Pressable onPress={recheckAll} style={styles.recheckBtn}>
-                <Ionicons name="refresh-outline" size={16} color="#2575FC" />
-                <Text style={styles.recheckText}>Cek Ulang Koneksi</Text>
-              </Pressable>
-            </View>
-          </>
-        )}
+        {/* Tombol Lanjutkan */}
+        <Pressable
+          onPress={handleContinue}
+          style={({ pressed }) => [
+            styles.continueButton,
+            pressed && styles.buttonPressed,
+          ]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.continueText}>Lanjutkan</Text>
+        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#F3F7FF' },
-  scrollContent: { paddingHorizontal: 22, paddingTop: 14, paddingBottom: 40 },
-  backRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },
-  backText: { fontSize: 15, fontWeight: '600', color: '#0F172A', marginLeft: 8 },
-  stepper: { flexDirection: 'row', gap: 6, marginBottom: 18 },
-  stepPill: {
+  safeArea: {
     flex: 1,
-    paddingVertical: 7,
-    borderRadius: 12,
-    backgroundColor: '#E2EEFF',
-    alignItems: 'center',
+    backgroundColor: '#F2F7FF',
   },
-  stepPillDone: { backgroundColor: '#16A34A' },
-  stepPillActive: { backgroundColor: '#2575FC' },
-  stepText: { fontSize: 11, fontWeight: '700', color: '#475569' },
-  stepTextActive: { color: '#FFFFFF' },
-  header: { marginBottom: 18 },
-  heading: { fontSize: 28, fontWeight: '800', color: '#0F172A' },
-  subtitle: { fontSize: 14, color: '#64748B', marginTop: 4 },
+
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 24,
+    paddingTop: 22,
+    paddingBottom: 30,
+    backgroundColor: '#F2F7FF',
+  },
+
+  header: {
+    marginBottom: 28,
+  },
+
+  heading: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: -0.7,
+  },
+
+  subtitle: {
+    fontSize: 14,
+    color: '#64748B',
+    marginTop: 4,
+  },
+
   heroCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 22,
+    height: 170,
+    borderRadius: 34,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 16,
-    shadowColor: '#0D1F47',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 14,
-    elevation: 4,
+    marginBottom: 32,
+    elevation: 5,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.07,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
   },
+
   shieldCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    alignItems: 'center',
+    width: 138,
+    height: 138,
+    borderRadius: 69,
+    backgroundColor: '#3883FF',
     justifyContent: 'center',
-    marginBottom: 12,
-  },
-  heroStatus: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
-  heroSub: { fontSize: 13, color: '#64748B', textAlign: 'center', marginTop: 6, lineHeight: 19 },
-  warningCard: {
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 16,
-  },
-  warningTitle: { fontSize: 13, fontWeight: '700', color: '#B45309', marginBottom: 6 },
-  warningDesc: { fontSize: 12, color: '#92400E', lineHeight: 19 },
-  settingsBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-    alignSelf: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    marginBottom: -30,
   },
-  settingsBtnText: { fontSize: 12, fontWeight: '700', color: '#2575FC' },
-  checkList: { gap: 10 },
+
+  shield: {
+    width: 43,
+    height: 48,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    borderRadius: 15,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  shieldCheck: {
+    color: '#FFFFFF',
+    fontSize: 27,
+    fontWeight: '500',
+  },
+
+  checkList: {
+    gap: 14,
+  },
+
   checkCard: {
+    minHeight: 68,
+    borderRadius: 23,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#EAF2FF',
+    elevation: 3,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
   },
+
   checkIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#E4F9EE',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: 16,
   },
-  checkTextContainer: { flex: 1 },
-  checkTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  checkDescription: { fontSize: 12, color: '#64748B', marginTop: 2 },
-  recheckBtn: {
-    flexDirection: 'row',
+
+  checkMark: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#16B86A',
+  },
+
+  checkTextContainer: {
+    flex: 1,
+  },
+
+  checkTitle: {
+    color: '#172033',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  checkDescription: {
+    color: '#64748B',
+    fontSize: 12,
+    marginTop: 5,
+  },
+
+  continueButton: {
+    height: 54,
+    borderRadius: 19,
+    backgroundColor: '#2477FF',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
+
+    marginTop: 32,
+    elevation: 4,
+    shadowColor: '#2477FF',
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
   },
-  recheckText: { fontSize: 13, fontWeight: '600', color: '#2575FC' },
+
+  buttonPressed: {
+    opacity: 0.8,
+  },
+
+  continueText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
 });

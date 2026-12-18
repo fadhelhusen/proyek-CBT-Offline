@@ -21,11 +21,10 @@ type HeaderProps = {
   name: string;
   roleLabel: string;
   subtitle?: string;
-  onProfile?: () => void;
   onLogout: () => void;
 };
 
-export function DashboardHeader({ name, roleLabel, subtitle, onProfile, onLogout }: HeaderProps) {
+export function DashboardHeader({ name, roleLabel, subtitle, onLogout }: HeaderProps) {
   return (
     <View style={styles.header}>
       <View style={{ flex: 1 }}>
@@ -43,20 +42,11 @@ export function DashboardHeader({ name, roleLabel, subtitle, onProfile, onLogout
           </AppText>
         ) : null}
       </View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        {onProfile ? (
-          <Pressable onPress={onProfile} style={styles.logout} accessibilityRole="button">
-            <AppText variant="semibold" size={12} color={COLORS.text}>
-              Profil
-            </AppText>
-          </Pressable>
-        ) : null}
-        <Pressable onPress={onLogout} style={styles.logout} accessibilityRole="button">
-          <AppText variant="semibold" size={12} color={COLORS.primary}>
-            Keluar
-          </AppText>
-        </Pressable>
-      </View>
+      <Pressable onPress={onLogout} style={styles.logout} accessibilityRole="button">
+        <AppText variant="semibold" size={12} color={COLORS.primary}>
+          Keluar
+        </AppText>
+      </Pressable>
     </View>
   );
 }

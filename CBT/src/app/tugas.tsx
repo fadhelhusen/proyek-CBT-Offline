@@ -1,262 +1,214 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
+  SafeAreaView,
   ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
   View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
 
-import { useAuth } from '@/context/auth-context';
-import { examLocalRepository } from '@/data/local/examLocalRepository';
-import { examEngineService } from '@/services/examEngineService';
-import { copyOrShareText } from '@/utils/clipboard';
-import { formatFriendlyError } from '@/utils/friendlyError';
-import type { LocalAttemptRecord, LocalExamRecord } from '@/types/cbt-exam';
+type TaskStatus = 'Belum' | 'Pending' | 'Terkirim';
 
-const FILTERS = ['Semua', 'Menunggu', 'Terkirim'] as const;
-type FilterKey = (typeof FILTERS)[number];
+type Task = {
+  id: string;
+  name: string;
+  subtitle: string;
+  status: TaskStatus;
+  deadline: string;
+};
+
+const TASKS: Task[] = [
+  {
+    id: '1',
+    name: 'Rangkuman Pergerakan Nasional',
+    subtitle: 'Sejarah Indonesia • 2 halaman',
+    status: 'Belum',
+    deadline: 'Hari ini, 21.00',
+  },
+  {
+    id: '2',
+    name: 'Latihan Matematika',
+    subtitle: 'Matematika • 10 soal',
+    status: 'Pending',
+    deadline: 'Besok, 20.00',
+  },
+  {
+    id: '3',
+    name: 'Laporan Praktikum IPA',
+    subtitle: 'IPA • Laporan praktikum',
+    status: 'Terkirim',
+    deadline: '25 Oktober 2026',
+  },
+];
+
+const FILTERS = ['Semua', 'Belum', 'Pending', 'Terkirim'] as const;
 
 const COLORS = {
   blue: '#0F6BFF',
   ink: '#172033',
-  mute: '#64748B',
+  mute: '#8290A5',
   background: '#F3F7FF',
   white: '#FFFFFF',
   green: '#16A36A',
-  orange: '#D97706',
-  red: '#DC2626',
+  orange: '#D99000',
+  gray: '#718096',
 };
 
+function TaskListItem({
+  task,
+  onPress,
+}: {
+  task: Task;
+  onPress: () => void;
+}) {
+  const statusColor =
+    task.status === 'Terkirim'
+      ? COLORS.green
+      : task.status === 'Pending'
+        ? COLORS.orange
+        : COLORS.blue;
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.75}
+      onPress={onPress}
+      style={styles.taskCard}
+    >
+      <View style={styles.taskIcon}>
+        <Ionicons
+          name="document-text-outline"
+          size={24}
+          color={COLORS.blue}
+        />
+      </View>
+
+      <View style={styles.taskContent}>
+        <Text style={styles.taskName}>{task.name}</Text>
+        <Text style={styles.taskSubtitle}>
+          {task.subtitle}
+        </Text>
+        <Text style={styles.deadline}>
+          Deadline: {task.deadline}
+        </Text>
+
+        <View
+          style={[
+            styles.statusBadge,
+            { backgroundColor: `${statusColor}18` },
+          ]}
+        >
+          <Text style={[styles.statusText, { color: statusColor }]}>
+            {task.status}
+          </Text>
+        </View>
+      </View>
+
+      <Ionicons
+        name="chevron-forward"
+        size={20}
+        color={COLORS.mute}
+      />
+    </TouchableOpacity>
+  );
+}
+
 export default function TugasScreen() {
-  const { user } = useAuth();
-  const [filter, setFilter] = useState<FilterKey>('Semua');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [attempts, setAttempts] = useState<LocalAttemptRecord[]>([]);
-  const [examMap, setExamMap] = useState<Record<string, LocalExamRecord>>({});
-  const [syncingId, setSyncingId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [filter, setFilter] =
+    useState<(typeof FILTERS)[number]>('Semua');
 
-  const loadData = useCallback(async () => {
-    try {
-      await examEngineService.syncPendingResetsForStudent(user?.id);
-      const [atts, exams] = await Promise.all([
-        examLocalRepository.listAllAttempts(),
-        examLocalRepository.listLocalExams(),
-      ]);
-      const eMap: Record<string, LocalExamRecord> = {};
-      for (const e of exams) eMap[e.exam_id] = e;
-      setAttempts(atts);
-      setExamMap(eMap);
-    } catch (e) {
-      setNotice({
-        tone: 'err',
-        text: formatFriendlyError(e, 'Gagal memuat daftar jawaban tersimpan.'),
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [user]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-    }, [loadData]),
+  const filteredTasks = TASKS.filter(
+    (task) => filter === 'Semua' || task.status === filter,
   );
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await loadData();
-    setRefreshing(false);
+  const openTask = (task: Task) => {
+    // Hubungkan ke halaman detail tugas pada navigator.
+    console.log('Tugas dipilih:', task.id);
   };
-
-  const handleSubmit = async (attemptId: string) => {
-    setSyncingId(attemptId);
-    setNotice(null);
-    try {
-      const res = await examEngineService.submitAttempt(attemptId, user);
-      if (res.success && res.receipt) {
-        setNotice({
-          tone: 'ok',
-          text: `Jawabanmu berhasil terkirim! Nomor bukti: ${res.receipt.receipt_code}`,
-        });
-      } else {
-        setNotice({
-          tone: 'err',
-          text: res.error ?? 'Belum bisa mengirim jawaban. Pastikan internet sudah menyala ya.',
-        });
-      }
-      await loadData();
-    } catch (e) {
-      setNotice({
-        tone: 'err',
-        text: formatFriendlyError(e, 'Belum bisa mengirim jawaban. Coba lagi sebentar ya.'),
-      });
-    } finally {
-      setSyncingId(null);
-    }
-  };
-
-  const handleCopyReceipt = async (code: string) => {
-    const mode = await copyOrShareText(code, 'Tanda Terima Ujian CBT');
-    setNotice({
-      tone: 'ok',
-      text: mode === 'copied' ? `Kode ${code} disalin.` : `Kode ${code} siap dibagikan.`,
-    });
-  };
-
-  const filtered = attempts.filter((a) => {
-    if (filter === 'Semua') return true;
-    if (filter === 'Terkirim') return a.sync_status === 'SENT';
-    return a.sync_status !== 'SENT';
-  });
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="dark-content" />
       <ScrollView
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.blue]} />}
       >
-        <Text style={styles.title}>Kirim Jawaban</Text>
+        <Text style={styles.title}>Tugas Offline</Text>
         <Text style={styles.subtitle}>
-          Kirim hasil ujian yang sudah selesai dan simpan bukti pengirimannya
+          Kerjakan tugas lalu kirim hasilnya
         </Text>
 
-        {/* Filter Tabs */}
         <View style={styles.filterRow}>
           {FILTERS.map((item) => {
             const active = filter === item;
+
             return (
-              <Pressable
+              <TouchableOpacity
                 key={item}
                 onPress={() => setFilter(item)}
-                style={[styles.filterPill, active && styles.filterPillActive]}
+                style={[
+                  styles.filterButton,
+                  active && styles.activeFilter,
+                ]}
               >
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>{item}</Text>
-              </Pressable>
+                <Text
+                  style={[
+                    styles.filterText,
+                    active && styles.activeFilterText,
+                  ]}
+                >
+                  {item}
+                </Text>
+              </TouchableOpacity>
             );
           })}
         </View>
 
-        {notice ? (
-          <View
-            style={[
-              styles.noticeBox,
-              { backgroundColor: notice.tone === 'ok' ? '#E8FBEF' : '#FEE2E2' },
-            ]}
-          >
+        <View style={styles.summary}>
+          <View>
+            <Text style={styles.summaryLabel}>
+              Total Tugas
+            </Text>
+            <Text style={styles.summaryNumber}>
+              {filteredTasks.length}
+            </Text>
+          </View>
+
+          <View style={styles.summaryIcon}>
             <Ionicons
-              name={notice.tone === 'ok' ? 'checkmark-circle' : 'alert-circle'}
-              size={18}
-              color={notice.tone === 'ok' ? COLORS.green : COLORS.red}
+              name="checkbox-outline"
+              size={30}
+              color={COLORS.blue}
             />
-            <Text
-              style={[
-                styles.noticeText,
-                { color: notice.tone === 'ok' ? COLORS.green : COLORS.red },
-              ]}
-            >
-              {notice.text}
-            </Text>
           </View>
-        ) : null}
+        </View>
 
-        {loading ? (
-          <ActivityIndicator size="large" color={COLORS.blue} style={{ marginTop: 32 }} />
-        ) : filtered.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Ionicons name="cloud-done-outline" size={38} color="#94A3B8" />
-            <Text style={styles.emptyTitle}>Belum ada jawaban yang perlu dikirim</Text>
-            <Text style={styles.emptyDesc}>
-              Setelah kamu menyelesaikan ujian, hasilnya akan muncul di sini supaya bisa langsung dikirim saat internet menyala.
-            </Text>
-          </View>
+        <Text style={styles.sectionTitle}>
+          Daftar Tugas
+        </Text>
+
+        {filteredTasks.length > 0 ? (
+          filteredTasks.map((task) => (
+            <TaskListItem
+              key={task.id}
+              task={task}
+              onPress={() => openTask(task)}
+            />
+          ))
         ) : (
-          filtered.map((att) => {
-            const exam = examMap[att.exam_id];
-            const isSent = att.sync_status === 'SENT';
-            const isWorking = att.status === 'IN_PROGRESS' || att.status === 'SUSPENDED';
-            const statusColor = isSent
-              ? COLORS.green
-              : isWorking
-                ? COLORS.blue
-                : COLORS.orange;
-            const statusLabel = isSent
-              ? 'Terkirim'
-              : isWorking
-                ? 'Sedang Dikerjakan'
-                : 'Menunggu Kirim';
-
-            return (
-              <View key={att.attempt_id} style={styles.card}>
-                <View style={styles.cardTop}>
-                  <View style={styles.iconBox}>
-                    <Ionicons
-                      name={isSent ? 'receipt-outline' : 'cloud-upload-outline'}
-                      size={22}
-                      color={statusColor}
-                    />
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.cardTitle}>{exam?.title ?? att.exam_id}</Text>
-                    <Text style={styles.cardSub}>
-                      {exam?.subject_name ?? 'Ujian'} •{' '}
-                      {att.completed_at
-                        ? new Date(att.completed_at).toLocaleString('id-ID')
-                        : 'Belum selesai'}
-                    </Text>
-                  </View>
-                  <View style={[styles.badge, { backgroundColor: `${statusColor}1A` }]}>
-                    <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
-                  </View>
-                </View>
-
-                {isSent && att.receipt_code ? (
-                  <View style={styles.receiptBox}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.receiptLabel}>BUKTI PENGIRIMAN</Text>
-                      <Text style={styles.receiptCode}>{att.receipt_code}</Text>
-                    </View>
-                    <Pressable
-                      onPress={() => handleCopyReceipt(att.receipt_code!)}
-                      style={styles.copyBtn}
-                    >
-                      <Ionicons name="copy-outline" size={16} color={COLORS.green} />
-                      <Text style={styles.copyText}>Salin</Text>
-                    </Pressable>
-                  </View>
-                ) : !isWorking ? (
-                  <Pressable
-                    onPress={() => handleSubmit(att.attempt_id)}
-                    disabled={syncingId === att.attempt_id}
-                    style={[styles.sendBtn, syncingId === att.attempt_id && { opacity: 0.6 }]}
-                  >
-                    {syncingId === att.attempt_id ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Ionicons name="send-outline" size={16} color="#FFFFFF" />
-                    )}
-                    <Text style={styles.sendBtnText}>
-                      {syncingId === att.attempt_id ? 'Mengirim...' : 'Kirim Jawaban Sekarang'}
-                    </Text>
-                  </Pressable>
-                ) : null}
-
-                {att.last_sync_error && !isSent ? (
-                  <Text style={styles.errSmall}>{att.last_sync_error}</Text>
-                ) : null}
-              </View>
-            );
-          })
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name="file-tray-outline"
+              size={42}
+              color={COLORS.mute}
+            />
+            <Text style={styles.emptyTitle}>
+              Belum ada tugas
+            </Text>
+            <Text style={styles.emptySubtitle}>
+              Tidak ada tugas dengan status ini.
+            </Text>
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -264,94 +216,145 @@ export default function TugasScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.background },
-  container: { paddingHorizontal: 22, paddingTop: 18, paddingBottom: 112 },
-  title: { fontSize: 28, fontWeight: '800', color: COLORS.ink },
-  subtitle: { fontSize: 13, color: COLORS.mute, marginTop: 4, marginBottom: 18 },
-  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 18 },
-  filterPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2EEFF',
+  safe: {
+    flex: 1,
+    backgroundColor: COLORS.background,
   },
-  filterPillActive: { backgroundColor: COLORS.blue, borderColor: COLORS.blue },
-  filterText: { fontSize: 13, fontWeight: '600', color: COLORS.mute },
-  filterTextActive: { color: '#FFFFFF' },
-  noticeBox: {
+  container: {
+    padding: 24,
+    paddingBottom: 110,
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: '800',
+    color: COLORS.ink,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: COLORS.mute,
+    marginTop: 5,
+    marginBottom: 24,
+  },
+  filterRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
-    padding: 12,
-    borderRadius: 14,
+    marginBottom: 20,
+  },
+  filterButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 99,
+    backgroundColor: COLORS.white,
+  },
+  activeFilter: {
+    backgroundColor: COLORS.blue,
+  },
+  filterText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.mute,
+  },
+  activeFilterText: {
+    color: COLORS.white,
+  },
+  summary: {
+    backgroundColor: COLORS.white,
+    borderRadius: 26,
+    padding: 22,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 26,
+  },
+  summaryLabel: {
+    color: COLORS.mute,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  summaryNumber: {
+    fontSize: 36,
+    fontWeight: '800',
+    color: COLORS.ink,
+    marginTop: 5,
+  },
+  summaryIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    backgroundColor: '#EAF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: COLORS.ink,
     marginBottom: 14,
   },
-  noticeText: { flex: 1, fontSize: 12, fontWeight: '700' },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 28,
+  taskCard: {
+    flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: COLORS.white,
+    padding: 16,
+    borderRadius: 24,
+    marginBottom: 12,
+    gap: 12,
+  },
+  taskIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: '#EAF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  taskContent: {
+    flex: 1,
+  },
+  taskName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.ink,
+    lineHeight: 20,
+  },
+  taskSubtitle: {
+    fontSize: 12,
+    color: COLORS.mute,
+    marginTop: 4,
+  },
+  deadline: {
+    fontSize: 11,
+    color: COLORS.mute,
+    marginTop: 6,
+  },
+  statusBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    marginTop: 9,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  emptyCard: {
+    backgroundColor: COLORS.white,
+    padding: 28,
+    borderRadius: 24,
+    alignItems: 'center',
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.ink,
     marginTop: 12,
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: COLORS.ink, marginTop: 12 },
-  emptyDesc: { fontSize: 13, color: COLORS.mute, textAlign: 'center', marginTop: 6, lineHeight: 19 },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 16,
-    marginBottom: 14,
-    shadowColor: '#0D1F47',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 14,
-    elevation: 3,
+  emptySubtitle: {
+    fontSize: 13,
+    color: COLORS.mute,
+    marginTop: 6,
+    textAlign: 'center',
   },
-  cardTop: { flexDirection: 'row', alignItems: 'center' },
-  iconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: '#F8FBFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
-  cardSub: { fontSize: 12, color: COLORS.mute, marginTop: 2 },
-  badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-  badgeText: { fontSize: 11, fontWeight: '700' },
-  receiptBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E8FBEF',
-    borderRadius: 14,
-    padding: 12,
-    marginTop: 14,
-  },
-  receiptLabel: { fontSize: 10, fontWeight: '700', color: '#15803D', letterSpacing: 0.5 },
-  receiptCode: { fontSize: 15, fontWeight: '800', color: '#0F172A', marginTop: 2 },
-  copyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-  },
-  copyText: { fontSize: 12, fontWeight: '700', color: COLORS.green },
-  sendBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: COLORS.blue,
-    marginTop: 14,
-  },
-  sendBtnText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
-  errSmall: { fontSize: 11, color: COLORS.red, marginTop: 8 },
 });

@@ -181,7 +181,8 @@ export default function Laporan() {
 
             <AppCard style={styles.note} padding={14} radius={16}>
               <Text style={styles.noteText}>
-                Untuk melihat daftar nilai setiap siswa secara rinci, buka menu Rekap Nilai dari beranda admin.
+                Rekap nilai dan hasil ujian siswa akan muncul di sini setelah halaman pengerjaan ujian
+                dan penyimpanan jawaban selesai dibuat.
               </Text>
             </AppCard>
 

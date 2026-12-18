@@ -11,8 +11,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { router } from 'expo-router';
-import type { Href } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Card } from '@/components/card';
@@ -32,28 +30,13 @@ export default function LoginScreen() {
 
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState('');
-  const [googleHint, setGoogleHint] = useState('');
 
-  const { loginWithGoogle, user, pendingGoogle } = useAuth();
+  const { loginWithGoogle, user } = useAuth();
 
-  // Warm up browser Chrome Custom Tabs saat layar login terbuka agar OAuth Google terbuka cepat
+  // Login Google selesai di tab lain: lanjut ke dashboard.
   useEffect(() => {
-    if (Platform.OS !== 'web') {
-      Promise.resolve(WebBrowser.warmUpAsync?.()).catch(() => {});
-      return () => {
-        Promise.resolve(WebBrowser.coolDownAsync?.()).catch(() => {});
-      };
-    }
-  }, []);
-
-  // Jika sesi sudah aktif: arahkan ke dashboard sesuai peran atau form pendaftaran siswa
-  useEffect(() => {
-    if (user) {
-      router.replace(ROLE_HOME[user.role]);
-    } else if (!user && pendingGoogle) {
-      router.replace('/google-register' as Href);
-    }
-  }, [user, pendingGoogle]);
+    if (user && user.role !== 'siswa') router.replace(ROLE_HOME[user.role]);
+  }, [user]);
 
   // Login siswa menggunakan NISN/username dan password.
   function handleLogin() {
@@ -75,7 +58,7 @@ export default function LoginScreen() {
     });
   }
 
-  // Login / Daftar dengan Google (cepat tanpa jeda 4 detik, langsung buka form daftar bila akun baru)
+  // Login guru dan admin menggunakan Google.
   async function handleGoogleLogin() {
     if (googleLoading) return;
 
@@ -83,28 +66,20 @@ export default function LoginScreen() {
 
     setGoogleLoading(true);
     setGoogleError('');
-    setGoogleHint('');
 
     try {
-      const outcome = await loginWithGoogle();
-      if (outcome.status === 'success') {
-        router.replace(ROLE_HOME[outcome.user.role]);
-      } else if (outcome.status === 'needs_registration') {
-        router.replace('/google-register' as Href);
-      } else if (outcome.status === 'cancelled') {
-        setGoogleHint(
-          'Proses masuk dengan Google belum selesai. Kamu bisa coba klik tombol Google lagi kapan saja.',
-        );
-      }
+      await loginWithGoogle();
+      // Tab baru terbuka: tunggu sesi, spinner dilepas setelah beberapa detik.
+      setTimeout(() => setGoogleLoading(false), 4000);
     } catch (error) {
       console.error('GOOGLE LOGIN ERROR:', error);
 
       setGoogleError(
         error instanceof Error
           ? error.message
-          : 'Login Google gagal. Silakan coba lagi.',
+          : 'Login Google gagal. Silakan coba lagi.'
       );
-    } finally {
+
       setGoogleLoading(false);
     }
   }
@@ -139,7 +114,7 @@ export default function LoginScreen() {
           <Card style={styles.cardPadding}>
             <InputField
               label="NISN / Username"
-              placeholder="Masukkan NISN atau username"
+              placeholder="Masukkan NISN"
               keyboardType="default"
               value={nisn}
               onChangeText={(val) => {
@@ -215,25 +190,14 @@ export default function LoginScreen() {
               </Text>
             ) : null}
 
-            {googleHint ? (
-              <Text style={styles.googleHint}>
-                {googleHint}
-              </Text>
-            ) : null}
-
             <Text style={styles.googleInfo}>
-              Masuk dengan akun Google yang tertaut, atau daftar akun siswa baru
+              Khusus akun Guru dan Admin
             </Text>
           </Card>
 
-          <Pressable
-            style={styles.registerButton}
-            onPress={handleGoogleLogin}
-            disabled={googleLoading}
-          >
+          <Pressable style={styles.registerButton}>
             <Text style={styles.registerText}>
-              Siswa baru atau mau tautkan akun?{' '}
-              <Text style={styles.registerLink}>Lanjutkan dengan Google</Text>
+              Belum punya akun? Hubungi sekolah
             </Text>
           </Pressable>
         </ScrollView>
@@ -386,17 +350,6 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
 
-  googleHint: {
-    marginTop: 10,
-    fontSize: 11,
-    lineHeight: 17,
-    textAlign: 'center',
-    color: '#B45309',
-    backgroundColor: '#FFFBEB',
-    padding: 10,
-    borderRadius: 10,
-  },
-
   googleInfo: {
     marginTop: 12,
     fontFamily: 'Inter_400Regular',
@@ -407,17 +360,12 @@ const styles = StyleSheet.create({
 
   registerButton: {
     alignItems: 'center',
-    marginTop: 32,
+    marginTop: 40,
   },
 
   registerText: {
     fontFamily: 'Inter_400Regular',
     fontSize: 12,
     color: '#64748B',
-  },
-
-  registerLink: {
-    fontWeight: '700',
-    color: '#2575FC',
   },
 });

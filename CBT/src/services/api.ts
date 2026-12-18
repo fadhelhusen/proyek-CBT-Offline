@@ -1,10 +1,5 @@
 // Semua akses ke Supabase lewat file ini.
-import {
-  loadAdminSessionToken,
-  setAdminSessionToken,
-  supabase,
-} from '@/lib/supabase';
-import { formatFriendlyError } from '@/utils/friendlyError';
+import { supabase } from '@/lib/supabase';
 import type {
   Akun,
   AkunInput,
@@ -52,46 +47,8 @@ export async function loginUser(
     return null;
   }
 
-  const row = (Array.isArray(data) ? data[0] : data) as
-    | (SessionUser & { admin_session_token?: string | null })
-    | null
-    | undefined;
-  if (!row) return null;
-
-  if ((row.role === 'admin' || row.role === 'guru') && row.admin_session_token) {
-    await setAdminSessionToken(row.admin_session_token);
-  } else {
-    await setAdminSessionToken(null);
-  }
-
-  const { admin_session_token: _tok, ...cleanUser } = row;
-  return cleanUser;
-}
-
-export async function restoreAdminSession(): Promise<SessionUser | null> {
-  const token = await loadAdminSessionToken();
-  if (!token) return null;
-
-  const { data, error } = await supabase.rpc('restore_admin_session');
-  if (error) {
-    return null;
-  }
-
   const row = Array.isArray(data) ? data[0] : data;
-  if (!row) {
-    await setAdminSessionToken(null);
-    return null;
-  }
-  return row as SessionUser;
-}
-
-export async function logoutAdminSession(): Promise<void> {
-  try {
-    await supabase.rpc('logout_admin_session');
-  } catch {
-    // Abaikan jika RPC belum terpasang atau sedang offline
-  }
-  await setAdminSessionToken(null);
+  return row ?? null;
 }
 
 // ---------- AUTENTIKASI GOOGLE (KHUSUS GURU DAN ADMIN) ----------
@@ -108,28 +65,6 @@ export async function getOAuthProfile(): Promise<SessionUser | null> {
   const row = Array.isArray(data) ? data[0] : data;
 
   return (row as SessionUser) ?? null;
-}
-
-// ---------- TAUTKAN AKUN GOOGLE (SEMUA PERAN YANG BELUM TERTAUT) ----------
-
-export async function linkGoogleAccount(
-  username: string,
-  password: string
-): Promise<SessionUser> {
-  const { data, error } = await supabase.rpc('link_google_account', {
-    p_username: username.trim(),
-    p_password: password,
-  });
-
-  if (error) {
-    throw new Error(formatFriendlyError(error, 'Gagal menautkan akun Google.'));
-  }
-
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row) {
-    throw new Error('Gagal menautkan akun Google. Coba lagi sebentar ya.');
-  }
-  return row as SessionUser;
 }
 
 // ---------- DATA UJIAN GURU ----------
@@ -190,7 +125,7 @@ export async function ringkasanAdmin(): Promise<RingkasanAdmin> {
 export async function adminListAkun(): Promise<Akun[]> {
   const { data, error } = await supabase.rpc('admin_list_users');
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal memuat daftar akun.'));
+  if (error) throw new Error(error.message);
 
   return (data ?? []) as Akun[];
 }
@@ -209,7 +144,7 @@ export async function adminTambahAkun(
     p_email: a.email,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menambahkan akun.'));
+  if (error) throw new Error(error.message);
 }
 
 export async function adminUbahAkun(
@@ -228,7 +163,7 @@ export async function adminUbahAkun(
     p_email: a.email,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menyimpan perubahan akun.'));
+  if (error) throw new Error(error.message);
 }
 
 export async function adminHapusAkun(
@@ -238,21 +173,7 @@ export async function adminHapusAkun(
     p_id: id,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menghapus akun.'));
-}
-
-export async function adminSetAkunAktif(
-  id: string,
-  isActive: boolean
-): Promise<void> {
-  const { error } = await supabase.rpc('admin_set_user_active', {
-    p_id: id,
-    p_is_active: isActive,
-  });
-
-  if (error) {
-    throw new Error(formatFriendlyError(error, 'Gagal mengubah status akun.'));
-  }
+  if (error) throw new Error(error.message);
 }
 
 // ---------- CRUD UJIAN (KHUSUS ADMIN) ----------
@@ -264,7 +185,7 @@ type UjianAdminRow = UjianRow & {
 export async function adminListUjian(): Promise<UjianAdmin[]> {
   const { data, error } = await supabase.rpc('admin_list_ujian');
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal memuat daftar ujian.'));
+  if (error) throw new Error(error.message);
 
   return ((data ?? []) as UjianAdminRow[]).map((r) => ({
     ...keUjian(r),
@@ -283,7 +204,7 @@ export async function adminTambahUjian(
     p_status: u.status,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menambahkan ujian.'));
+  if (error) throw new Error(error.message);
 }
 
 export async function adminUbahUjian(
@@ -299,7 +220,7 @@ export async function adminUbahUjian(
     p_status: u.status,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menyimpan perubahan ujian.'));
+  if (error) throw new Error(error.message);
 }
 
 export async function adminHapusUjian(
@@ -309,7 +230,7 @@ export async function adminHapusUjian(
     p_id: id,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menghapus ujian.'));
+  if (error) throw new Error(error.message);
 }
 
 // ---------- KELAS & MAPEL (KHUSUS ADMIN) ----------
@@ -321,7 +242,7 @@ export async function adminListRef(
     p_jenis: jenis,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal memuat data kelas dan mapel.'));
+  if (error) throw new Error(error.message);
 
   return (data ?? []) as Referensi[];
 }
@@ -335,7 +256,7 @@ export async function adminTambahRef(
     p_nama: nama,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menambahkan data.'));
+  if (error) throw new Error(error.message);
 }
 
 export async function adminUbahRef(
@@ -347,7 +268,7 @@ export async function adminUbahRef(
     p_nama: nama,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal mengubah data.'));
+  if (error) throw new Error(error.message);
 }
 
 export async function adminHapusRef(
@@ -357,5 +278,5 @@ export async function adminHapusRef(
     p_id: id,
   });
 
-  if (error) throw new Error(formatFriendlyError(error, 'Gagal menghapus data.'));
+  if (error) throw new Error(error.message);
 }
